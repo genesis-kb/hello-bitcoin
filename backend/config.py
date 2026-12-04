@@ -74,7 +74,7 @@ RATE_LIMIT_PROXY_HOPS = max(1, int(os.getenv("RATE_LIMIT_PROXY_HOPS", "1")))
 
 # ── SSE ───────────────────────────────────────────────────────────────────────
 # Max concurrent live-status streams a single user may hold open at once.
-SSE_MAX_STREAMS_PER_USER = int(os.getenv("SSE_MAX_STREAMS_PER_USER", "5"))
+SSE_MAX_STREAMS_PER_USER = max(1, int(os.getenv("SSE_MAX_STREAMS_PER_USER", "5")))
 
 # ── Docker judge pool ────────────────────────────────────────────────────────
 JUDGE_IMAGE = os.getenv("JUDGE_IMAGE", "hello-bitcoin-runner")

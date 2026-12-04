@@ -25,9 +25,13 @@ def client_ip(request: Request) -> str:
     control), take the client IP from X-Forwarded-For instead, counting
     RATE_LIMIT_PROXY_HOPS entries from the right so a spoofed left-hand value is
     ignored. Config is read at call time so it can be overridden in tests.
+
+    All X-Forwarded-For header lines are joined: a proxy may append its entry as
+    a separate header rather than to the client's, and reading only the first
+    line would then pick the client-supplied (spoofable) value.
     """
     if config.RATE_LIMIT_TRUST_PROXY:
-        xff = request.headers.get("x-forwarded-for")
+        xff = ",".join(request.headers.getlist("x-forwarded-for"))
         if xff:
             parts = [p.strip() for p in xff.split(",") if p.strip()]
             if parts:
