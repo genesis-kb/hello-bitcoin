@@ -41,10 +41,12 @@ type Props = {
   requireAuth?: boolean;
   /** Send non-admins to the dashboard (like the old requireAdmin()). */
   requireAdmin?: boolean;
+  /** Icons-only rail and an unpadded, full-height page (the problem page lays itself out). */
+  compact?: boolean;
   children: ReactNode;
 };
 
-export function AppShell({ active, requireAuth = false, requireAdmin = false, children }: Props) {
+export function AppShell({ active, requireAuth = false, requireAdmin = false, compact = false, children }: Props) {
   const guarded = requireAuth || requireAdmin;
   // Guarded pages check the session with the server; other pages use the copy saved at login.
   const { user, ready, failed } = useCurrentUser(guarded);
@@ -62,10 +64,16 @@ export function AppShell({ active, requireAuth = false, requireAdmin = false, ch
 
   return (
     <div className="flex min-h-screen flex-col bg-white text-ink lg:flex-row">
-      <Rail active={active} user={user} ready={ready} />
-      <main className="min-w-0 flex-1 px-4 pb-16 pt-6 sm:px-[max(18px,4.5%)] lg:pt-14">
+      <Rail active={active} user={user} ready={ready} compact={compact} />
+      <main
+        className={
+          compact
+            ? "flex min-w-0 flex-1 flex-col lg:h-screen lg:overflow-hidden"
+            : "min-w-0 flex-1 px-4 pb-16 pt-6 sm:px-[max(18px,4.5%)] lg:pt-14"
+        }
+      >
         {guarded && failed ? (
-          <p role="alert" className="m-0 font-semibold text-fail">
+          <p role="alert" className={`m-0 font-semibold text-fail ${compact ? "p-6" : ""}`}>
             Couldn&apos;t reach the server. Reload the page to try again.
           </p>
         ) : blocked ? null : (

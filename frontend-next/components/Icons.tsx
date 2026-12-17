@@ -74,9 +74,9 @@ export const BackIcon = () => (
 );
 
 /** A spinning ring. Pass `label` when it is the only sign that something is loading. */
-export function Spinner({ label }: { label?: string }) {
+export function Spinner({ label, size = 18 }: { label?: string; size?: number }) {
   const ring = (
-    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0 animate-spin">
+    <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden="true" className="shrink-0 animate-spin">
       <circle cx="9" cy="9" r="7" fill="none" stroke="var(--color-line)" strokeWidth="2.4" />
       <path d="M9 2a7 7 0 0 1 7 7" fill="none" stroke="var(--color-ink)" strokeWidth="2.4" strokeLinecap="round" />
     </svg>
@@ -135,3 +135,16 @@ export function VerdictIcon({ ok, size = 18 }: { ok: boolean; size?: number }) {
   );
 }
 
+export const LogoutIcon = () => (
+  <Stroke>
+    <path d="M8 3.5H5A1.5 1.5 0 0 0 3.5 5v10A1.5 1.5 0 0 0 5 16.5h3M12.5 6.5 16 10l-3.5 3.5M16 10H8" />
+  </Stroke>
+);
+
+export function PlayIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className="shrink-0">
+      <path d="M3.5 2.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L4.4 1.7a.6.6 0 0 0-.9.5z" fill="currentColor" />
+    </svg>
+  );
+}

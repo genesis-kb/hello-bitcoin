@@ -36,6 +36,9 @@ The design follows the redesign mocks: an orange rail on the left, Schibsted Gro
 | `components/AppShell.tsx` | Page frame: the rail plus the login and admin guards |
 | `components/Rail.tsx` | The orange rail, and the top bar and menu on phones |
 | `components/Covers.tsx` | Book covers and conference badges |
+| `components/CodeEditor.tsx` | CodeMirror 6 editor, keeping each language's code separately |
+| `components/Markdown.tsx` | Problem descriptions, rendered as React elements (no raw HTML) |
+| `components/Verdict.tsx` | Verdict labels, languages and date format |
 | `components/ui.tsx` | Page titles, back links, filter chips, problem rows with Solved / Attempted / Not started |
 | `lib/api.ts` | API client: tokens, fetch with refresh on 401, login redirects (port of `frontend/app.js`) |
 
@@ -44,6 +47,6 @@ The design follows the redesign mocks: an orange rail on the left, Schibsted Gro
 - [x] Log in / Register (`/login/`)
 - [x] Dashboard (`/`)
 - [x] Books, book, conferences, conference (`/books/`, `/book/?slug=`, `/conferences/`, `/conference/?slug=`)
-- [ ] Problem page
+- [x] Problem page, split layout (`/problem/?id=`)
 - [ ] Submissions, submission
 - [ ] Admin pages
