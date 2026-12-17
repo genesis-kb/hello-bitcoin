@@ -180,6 +180,22 @@ export async function errorDetail(res: Response, fallback = "Error"): Promise<st
   return fallback;
 }
 
+/** A failed API request, with its HTTP status, so pages can tell "not found" from "couldn't load". */
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** GET a JSON response. Throws ApiError for an error status, or a plain Error if the server can't be reached. */
+export async function getJson<T>(path: string): Promise<T> {
+  const res = await apiGet(path);
+  if (!res.ok) throw new ApiError(res.status, await errorDetail(res));
+  return (await res.json()) as T;
+}
+
 /**
  * The signed-in user, or null when signed out. With `fresh`, asks the server instead of using the copy
  * saved at login, so an invalid session or a changed role shows up. Throws if the server can't answer.
