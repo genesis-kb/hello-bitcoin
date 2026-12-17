@@ -1,0 +1,44 @@
+@import "tailwindcss";
+
+/* Design tokens from the redesign mocks: white ground, black ink, Bitcoin-orange fields;
+   green and red for verdicts and for success and error messages. */
+@theme {
+  --color-btc: #f7931a;
+  --color-ink: #000000;
+  --color-grey: #4f4f4f;
+  --color-line: #e3dfda;
+  --color-panel: #f7f6f4;
+  --color-tint: #fff1de;
+  --color-pass: #0b5d2e;
+  --color-fail: #c8291c;
+  --color-warm: #8a4b00;
+  --color-railtext: #4a2a00;
+  --color-num: #6b6b6b;
+
+  --font-sans: var(--font-schibsted), "Segoe UI", Arial, sans-serif;
+  --font-mono: var(--font-fragment), ui-monospace, Consolas, monospace;
+}
+
+@layer base {
+  body {
+    background: #ffffff;
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+  a {
+    color: inherit;
+    text-underline-offset: 3px;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :where(a, button, select, input, textarea):focus-visible {
+    outline: 3px solid #000000;
+    outline-offset: 2px;
+  }
+  code,
+  pre {
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+  }
+}
