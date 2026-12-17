@@ -38,6 +38,7 @@ The design follows the redesign mocks: an orange rail on the left, Schibsted Gro
 | `components/Covers.tsx` | Book covers and conference badges |
 | `components/CodeEditor.tsx` | CodeMirror 6 editor, keeping each language's code separately (read-only on the submission page) |
 | `components/Markdown.tsx` | Problem descriptions, rendered as React elements (no raw HTML) |
+| `components/AdminSubmissionsTable.tsx` | Everyone's submissions, for the admin dashboard and the all-submissions page |
 | `components/Verdict.tsx` | Verdict labels, languages, scores and date formats |
 | `components/ui.tsx` | Page titles, back links, filter chips, buttons, table styles, problem rows with Solved / Attempted / Not started |
 | `lib/api.ts` | API client: tokens, fetch with refresh on 401, login redirects (port of `frontend/app.js`) |
@@ -49,4 +50,5 @@ The design follows the redesign mocks: an orange rail on the left, Schibsted Gro
 - [x] Books, book, conferences, conference (`/books/`, `/book/?slug=`, `/conferences/`, `/conference/?slug=`)
 - [x] Problem page, split layout (`/problem/?id=`)
 - [x] My submissions, submission (`/submissions/?problem=`, `/submission/?id=`), with the live verdict stream
-- [ ] Admin pages
+- [x] Admin dashboard, user management, all submissions (`/admin/`, `/admin/users/`, `/admin/submissions/?page=`)
+- [ ] Admin problem editor
