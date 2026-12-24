@@ -81,7 +81,7 @@ services:
     command: >
       sh -c "
         python -m alembic upgrade head &&
-        uvicorn main:app --host 0.0.0.0 --port 8001
+        uvicorn main:app --host 0.0.0.0 --port 8001 --no-proxy-headers
       "
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8001/health"]

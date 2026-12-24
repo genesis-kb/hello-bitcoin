@@ -1,7 +1,7 @@
 // Everyone's submissions, for the admin dashboard and the all-submissions page.
 import Link from "next/link";
 import type { SubmissionOut } from "@/lib/types";
-import { fmtDate, languageLabel, scoreText, timeText, VerdictLabel } from "./Verdict";
+import { apiDate, fmtDate, languageLabel, scoreText, timeText, VerdictLabel } from "./Verdict";
 import { NUM, TD, TH } from "./ui";
 
 export function AdminSubmissionsTable({ subs }: { subs: SubmissionOut[] }) {
@@ -24,9 +24,10 @@ export function AdminSubmissionsTable({ subs }: { subs: SubmissionOut[] }) {
           {subs.map((s) => (
             <tr key={s.id} className="border-b border-line">
               <td className={TD}>
-                <Link href={`/submission/?id=${s.id}`} className="font-bold">
+                {/* New tab, as on the old admin pages, so the list and its page stay put */}
+                <a href={`/submission/?id=${s.id}`} target="_blank" rel="noopener" className="font-bold">
                   #{s.id}
-                </Link>
+                </a>
               </td>
               <td className={TD}>{s.user_id}</td>
               <td className={TD}>
@@ -39,7 +40,7 @@ export function AdminSubmissionsTable({ subs }: { subs: SubmissionOut[] }) {
               <td className={`${TD} ${NUM}`}>{scoreText(s)}</td>
               <td className={`${TD} ${NUM}`}>{timeText(s)}</td>
               <td className={`${TD} whitespace-nowrap text-right`}>
-                <time dateTime={s.created_at}>{fmtDate(s.created_at)}</time>
+                <time dateTime={apiDate(s.created_at).toISOString()}>{fmtDate(s.created_at)}</time>
               </td>
             </tr>
           ))}

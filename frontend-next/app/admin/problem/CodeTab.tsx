@@ -8,17 +8,32 @@ import { CodeEditor } from "@/components/CodeEditor";
 import { LANGUAGES, languageLabel, type Language } from "@/components/Verdict";
 import type { CodeMap } from "@/lib/types";
 
-/** Older problems keep JavaScript under "node"; the judge reads either key, so keep whichever is there. */
+/** Older keys the judge falls back to when a language's own key is missing (backend judging.py). */
+const FALLBACK_KEY: Partial<Record<string, string>> = { javascript: "node", python3: "python" };
+
+/**
+ * Older problems keep JavaScript under "node" and Python 3 under "python"; the judge reads either key,
+ * so the editor shows and edits whichever is there.
+ */
 export function keyFor(map: CodeMap, lang: Language) {
-  return lang === "javascript" && !("javascript" in map) && "node" in map ? "node" : lang;
+  const fallback = FALLBACK_KEY[lang];
+  return fallback !== undefined && !(lang in map) && fallback in map ? fallback : lang;
 }
 
 /**
- * The JSON to save: languages left empty are dropped, unless the problem already had that key
- * (so saving without changes sends back exactly what was loaded). Other keys are kept as they are.
+ * The JSON to save: empty languages are dropped, unless the problem was loaded with that exact value
+ * (so saving without changes sends back exactly what was loaded). A language the admin cleared is
+ * dropped, except when the map also has its older key: then it is kept empty, since without it the
+ * judge would use the older key's code while the editor shows nothing. Other keys are kept as they are.
  */
 export function codeToSave(map: CodeMap, loaded: CodeMap): CodeMap {
-  return Object.fromEntries(Object.entries(map).filter(([k, v]) => v.trim() !== "" || k in loaded));
+  return Object.fromEntries(
+    Object.entries(map).filter(([k, v]) => {
+      if (v.trim() !== "" || loaded[k] === v) return true;
+      const fallback = FALLBACK_KEY[k];
+      return fallback !== undefined && fallback in map;
+    }),
+  );
 }
 
 function SectionHead({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -98,10 +113,10 @@ function PerLanguageCode({
         aria-labelledby={`${id}-tab-${lang}`}
         className="h-[320px] overflow-hidden rounded-xl border-2 border-ink"
       >
+        {/* One editor for all languages: it keeps each language's text and undo history itself. */}
         <CodeEditor
-          key={lang}
           language={lang}
-          initialFor={() => map[key] ?? ""}
+          initialFor={(l) => map[keyFor(map, l)] ?? ""}
           label={`${title}, ${languageLabel(lang)}`}
           onChange={(v) => onChange(key, v)}
         />

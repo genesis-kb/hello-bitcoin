@@ -49,7 +49,9 @@ function makeState(doc: string, lang: Language, label: string, readOnly: boolean
       langExtension(lang),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       EditorView.lineWrapping,
-      EditorView.contentAttributes.of({ "aria-label": label }),
+      // Read-only content isn't editable, so it isn't in the Tab order on its own; tabindex puts it back,
+      // so keyboard users can reach the code to select and copy it.
+      EditorView.contentAttributes.of(readOnly ? { "aria-label": label, tabindex: "0" } : { "aria-label": label }),
       EditorView.updateListener.of((u) => {
         if (u.docChanged) onChange(u.state.doc.toString());
       }),
@@ -65,7 +67,7 @@ type Props = {
   /**
    * Code to show the first time each language is opened (the starter code). Read only then: after
    * that the editor owns the text, so later changes to this are ignored. To show other code for the
-   * same language, remount the editor with a new `key` (the admin editor keys it by language).
+   * same language, remount the editor with a new `key` (the admin editor's Code tab is keyed by load).
    */
   initialFor: (lang: Language) => string;
   /** Accessible name, when a page has more than one editor. */

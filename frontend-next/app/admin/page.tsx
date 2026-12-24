@@ -6,7 +6,7 @@ import { AdminSubmissionsTable } from "@/components/AdminSubmissionsTable";
 import { AppShell } from "@/components/AppShell";
 import { VerdictIcon } from "@/components/Icons";
 import { BUTTON, BUTTON_PRIMARY, EmptyMessage, Loading, LoadError, TD, TH } from "@/components/ui";
-import { apiDelete, errorDetail, getJson } from "@/lib/api";
+import { apiSend, errorDetail, getJson, TimedOut } from "@/lib/api";
 import type { ProblemListItem, SubmissionOut } from "@/lib/types";
 
 type Stats = {
@@ -138,11 +138,13 @@ function AdminDashboard() {
     if (!confirm(`Delete problem "${id}"? This cannot be undone.`)) return;
     setError("");
     try {
-      const res = await apiDelete(`/admin/problems/${encodeURIComponent(id)}`);
+      const res = await apiSend("DELETE", `/admin/problems/${encodeURIComponent(id)}`);
       if (res.ok) setVersion((v) => v + 1);
       else setError(`Delete failed: ${await errorDetail(res, `error ${res.status}`)}`);
-    } catch {
-      setError("Delete failed: couldn't reach the server.");
+    } catch (e) {
+      // It may have gone through after all: reload the list either way.
+      setVersion((v) => v + 1);
+      setError(e instanceof TimedOut ? "The server took too long to answer. Check the list to see if the problem was deleted." : "Delete failed: couldn't reach the server.");
     }
   }
 

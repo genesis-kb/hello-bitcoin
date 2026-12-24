@@ -1,9 +1,9 @@
 "use client";
 
 // "Test cases" tab: each case is saved or deleted on its own, as on the old page.
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BUTTON_PRIMARY, EmptyMessage } from "@/components/ui";
-import { apiDelete, apiPost, apiPut, errorDetail } from "@/lib/api";
+import { apiSend, errorDetail, TimedOut } from "@/lib/api";
 import type { TestCaseOut } from "@/lib/types";
 
 const AREA =
@@ -29,39 +29,80 @@ function TestCaseCard({
   const [sample, setSample] = useState(tc.is_sample);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-
-  // Called with each edit, so the editor knows whether this card differs from the saved test case.
-  // The fields are locked while a save runs, so the values saved are the values shown.
-  function report(next: { input?: string; expected?: string; sample?: boolean }) {
-    const i = next.input ?? input;
-    const x = next.expected ?? expected;
-    const s = next.sample ?? sample;
-    onDirty(tc.id, i !== tc.input || x !== tc.expected_output || s !== tc.is_sample);
+  // The saved test case can change underneath: a problem save brings back the server's current cases
+  // (another admin may have changed one). Each field without an edit shows the new value, so a later
+  // save can't send an old one back (such as making a case hidden by someone else a sample again);
+  // edited fields keep the edit.
+  const [shown, setShown] = useState(tc);
+  if (tc !== shown) {
+    setShown(tc);
+    if (input === shown.input) setInput(tc.input);
+    if (expected === shown.expected_output) setExpected(tc.expected_output);
+    if (sample === shown.is_sample) setSample(tc.is_sample);
   }
+  // A save or delete can finish after the card is gone (another problem opened). Its result is for the
+  // old problem, so it mustn't touch the editor's lists or unsaved-changes state.
+  const mounted = useRef(true);
+  const noteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(noteTimer.current);
+    };
+  }, []);
+
+  // Whether this card differs from the saved test case, for the leave-page warning. Worked out again
+  // after each edit and whenever the saved values change (a refresh can make the edits match them).
+  // The fields are locked while a save runs, so the values saved are the values shown.
+  const dirty = input !== tc.input || expected !== tc.expected_output || sample !== tc.is_sample;
+  useEffect(() => {
+    onDirty(tc.id, dirty);
+  }, [onDirty, tc.id, dirty]);
+  // A card that goes away (deleted, or no longer on the server after a refresh) has no unsaved edits.
+  useEffect(() => {
+    const id = tc.id;
+    return () => onDirty(id, false);
+  }, [onDirty, tc.id]);
 
   async function save() {
     setBusy(true);
+    clearTimeout(noteTimer.current);
     setNote(null);
     try {
-      const res = await apiPut(`/admin/testcases/${tc.id}`, {
+      // Points and order aren't edited here, but the API replaces the whole row (a missing field
+      // would be reset to its default), so the values loaded are sent back.
+      const res = await apiSend("PUT", `/admin/testcases/${tc.id}`, {
         input,
         expected_output: expected,
         is_sample: sample,
         points: tc.points,
         order_index: tc.order_index,
       });
+      if (!mounted.current) return;
       if (res.ok) {
-        onSaved((await res.json()) as TestCaseOut);
-        onDirty(tc.id, false);
+        const saved = (await res.json()) as TestCaseOut;
+        if (!mounted.current) return;
+        onSaved(saved);
         setNote({ ok: true, text: "Saved" });
-        setTimeout(() => setNote(null), 2000);
+        // Only the latest save's "Saved" clears it, not an earlier one's timer.
+        clearTimeout(noteTimer.current);
+        noteTimer.current = setTimeout(() => setNote(null), 2000);
       } else {
         setNote({ ok: false, text: await errorDetail(res, "Save failed") });
       }
-    } catch {
-      setNote({ ok: false, text: "Save failed: couldn't reach the server" });
+    } catch (e) {
+      if (mounted.current)
+        setNote({
+          ok: false,
+          // The save may have gone through anyway; sending the same values again is harmless.
+          text:
+            e instanceof TimedOut
+              ? "The server took too long to answer, so this may or may not have saved. Save again to be sure"
+              : "Save failed: couldn't reach the server",
+        });
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -69,13 +110,22 @@ function TestCaseCard({
     if (!confirm("Delete this test case?")) return;
     setBusy(true);
     try {
-      const res = await apiDelete(`/admin/testcases/${tc.id}`);
-      if (res.ok) return onDeleted(tc.id);
+      const res = await apiSend("DELETE", `/admin/testcases/${tc.id}`);
+      if (!mounted.current) return;
+      // 404: already gone (an earlier delete that timed out went through, or another admin deleted it).
+      if (res.ok || res.status === 404) return onDeleted(tc.id);
       setNote({ ok: false, text: await errorDetail(res, "Delete failed") });
-    } catch {
-      setNote({ ok: false, text: "Delete failed: couldn't reach the server" });
+    } catch (e) {
+      if (mounted.current)
+        setNote({
+          ok: false,
+          text:
+            e instanceof TimedOut
+              ? "The server took too long to answer, so it may already be deleted. Delete again to be sure"
+              : "Delete failed: couldn't reach the server",
+        });
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -100,7 +150,6 @@ function TestCaseCard({
               checked={sample}
               onChange={(e) => {
                 setSample(e.target.checked);
-                report({ sample: e.target.checked });
               }}
               className="h-[18px] w-[18px] accent-ink"
             />
@@ -125,7 +174,6 @@ function TestCaseCard({
             value={input}
             onChange={(e) => {
               setInput(e.target.value);
-              report({ input: e.target.value });
             }}
             disabled={busy}
             className={AREA}
@@ -141,7 +189,6 @@ function TestCaseCard({
             value={expected}
             onChange={(e) => {
               setExpected(e.target.value);
-              report({ expected: e.target.value });
             }}
             disabled={busy}
             className={AREA}
@@ -167,20 +214,36 @@ export function TestsTab({
   const [error, setError] = useState("");
   // Ids of cards with unsaved edits.
   const unsaved = useRef(new Set<number>());
+  // The tab is keyed by problem, so it unmounts when another problem opens: an add that finishes
+  // after that belongs to the old problem and must not land in the new one's list.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // One add at a time, so two quick clicks can't give two cases the same order.
+  const [adding, setAdding] = useState(false);
 
-  function markUnsaved(id: number, on: boolean) {
-    const ids = unsaved.current;
-    const before = ids.size > 0;
-    if (on) ids.add(id);
-    else ids.delete(id);
-    if (ids.size > 0 !== before) onUnsavedChange(ids.size > 0);
-  }
+  // The same function on every render, since each card reports through it from an effect.
+  const markUnsaved = useCallback(
+    (id: number, on: boolean) => {
+      const ids = unsaved.current;
+      const before = ids.size > 0;
+      if (on) ids.add(id);
+      else ids.delete(id);
+      if (ids.size > 0 !== before) onUnsavedChange(ids.size > 0);
+    },
+    [onUnsavedChange],
+  );
 
   async function add() {
-    if (!problemId) return;
+    if (!problemId || adding) return;
     setError("");
+    setAdding(true);
     try {
-      const res = await apiPost(`/admin/problems/${encodeURIComponent(problemId)}/testcases`, {
+      const res = await apiSend("POST", `/admin/problems/${encodeURIComponent(problemId)}/testcases`, {
         input: "",
         expected_output: "",
         is_sample: false,
@@ -190,12 +253,20 @@ export function TestsTab({
       });
       if (res.ok) {
         const tc = (await res.json()) as TestCaseOut;
-        setTests((list) => [...list, tc]);
+        if (mounted.current) setTests((list) => [...list, tc]);
       } else {
-        setError(await errorDetail(res, "Could not add a test case."));
+        const msg = await errorDetail(res, "Could not add a test case.");
+        if (mounted.current) setError(msg);
       }
-    } catch {
-      setError("Could not add a test case: couldn't reach the server.");
+    } catch (e) {
+      if (mounted.current)
+        setError(
+          e instanceof TimedOut
+            ? "Could not add a test case: the server took too long to answer. It may have been added anyway: reload before adding another."
+            : "Could not add a test case: couldn't reach the server.",
+        );
+    } finally {
+      if (mounted.current) setAdding(false);
     }
   }
 
@@ -203,7 +274,7 @@ export function TestsTab({
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
         <p className="m-0 text-base text-grey">Sample cases are shown to users. Hidden cases run during judging.</p>
-        <button type="button" onClick={add} disabled={!problemId} className={BUTTON_PRIMARY}>
+        <button type="button" onClick={add} disabled={!problemId || adding} className={BUTTON_PRIMARY}>
           Add test case
         </button>
       </div>

@@ -50,6 +50,6 @@ The design follows the redesign mocks: an orange rail on the left, Schibsted Gro
 - [x] Dashboard (`/`)
 - [x] Books, book, conferences, conference (`/books/`, `/book/?slug=`, `/conferences/`, `/conference/?slug=`)
 - [x] Problem page, split layout (`/problem/?id=`)
-- [x] My submissions, submission (`/submissions/?problem=`, `/submission/?id=`), with the live verdict stream
+- [x] My submissions, submission (`/submissions/?problem=`, `/submission/?id=`); the submission page follows the verdict live
 - [x] Admin dashboard, user management, all submissions (`/admin/`, `/admin/users/`, `/admin/submissions/?page=`)
 - [x] Admin problem editor, in General / Code editors / Test cases tabs (`/admin/problem/?id=`, new problem without `id`)
