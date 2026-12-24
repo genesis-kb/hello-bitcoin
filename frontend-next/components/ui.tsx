@@ -7,6 +7,17 @@ import { Auth, getJson } from "@/lib/api";
 import type { ProblemListItem, SubmissionOut } from "@/lib/types";
 import { BackIcon, ClockIcon, VerdictIcon } from "./Icons";
 
+/** Outlined button or button-like link, and the orange one for the main action. */
+export const BUTTON =
+  "inline-flex min-h-11 items-center gap-2 rounded-[10px] border-2 border-ink bg-white px-[18px] text-[15px] font-bold text-ink no-underline disabled:cursor-default disabled:opacity-45";
+export const BUTTON_PRIMARY =
+  "inline-flex min-h-11 items-center gap-2 rounded-[10px] border-2 border-ink bg-btc px-5 text-[15px] font-extrabold text-ink no-underline disabled:opacity-50";
+
+/** Table header and cells, as in the mocks: a heavy rule under the header, light rules between rows. */
+export const TH = "whitespace-nowrap border-b-[3px] border-ink pb-3 pr-4 text-left text-[14px] font-semibold text-grey";
+export const TD = "py-3 pr-4 align-middle";
+export const NUM = "text-right tabular-nums whitespace-nowrap";
+
 export function PageTitle({ title, sub }: { title: string; sub?: string }) {
   return (
     <div className="flex flex-col gap-3">

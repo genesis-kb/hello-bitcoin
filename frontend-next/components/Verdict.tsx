@@ -60,12 +60,27 @@ export function apiDate(iso: string) {
   return new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : `${iso}Z`);
 }
 
-export function fmtDate(iso: string) {
+export function fmtDate(iso: string, withSeconds = false) {
   return apiDate(iso).toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    ...(withSeconds && { second: "2-digit" }),
   });
 }
+
+/** "7 December 2026", for grouping submissions by day. */
+export const fmtDay = (iso: string) =>
+  apiDate(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+/** "10:15" */
+export const fmtTime = (iso: string) =>
+  apiDate(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+/** "5/5" once judged, a dash before that (as on the old pages). */
+export const scoreText = (s: Pick<SubmissionOut, "status" | "cases_passed" | "cases_total">) =>
+  s.status === "DONE" ? `${s.cases_passed}/${s.cases_total}` : "—";
+
+export const timeText = (s: Pick<SubmissionOut, "time_ms">) => (s.time_ms ? `${s.time_ms} ms` : "—");
