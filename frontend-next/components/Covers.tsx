@@ -52,16 +52,25 @@ function designFor(slug: string): "curve" | "hash" {
   return sum % 2 === 0 ? "curve" : "hash";
 }
 
-/** A book cover: the black curve design or the orange hash design. */
-export function BookCover({ book, className = "" }: { book: Book; className?: string }) {
+/**
+ * A book cover: the black curve design or the orange hash design.
+ * With `standalone`, it's the large cover on the book's own page: not a link, rounded on the right.
+ */
+export function BookCover({
+  book,
+  standalone = false,
+  className = "",
+}: {
+  book: Book;
+  standalone?: boolean;
+  className?: string;
+}) {
   const dark = designFor(book.slug) === "curve";
-  return (
-    <Link
-      href={`/book/?slug=${encodeURIComponent(book.slug)}`}
-      className={`relative flex aspect-[26/37] min-w-0 flex-col gap-3 overflow-hidden rounded-[3px_12px_0_0] pb-4 pl-[26px] pr-4 pt-5 no-underline ${
-        dark ? "bg-ink text-white" : "bg-btc text-ink"
-      } ${className}`}
-    >
+  const cls = `relative flex aspect-[26/37] min-w-0 flex-col gap-3 overflow-hidden pb-4 pl-[26px] pr-4 pt-5 no-underline ${
+    standalone ? "rounded-[3px_12px_12px_3px]" : "rounded-[3px_12px_0_0]"
+  } ${dark ? "bg-ink text-white" : "bg-btc text-ink"} ${className}`;
+  const inner = (
+    <>
       <span aria-hidden="true" className={`absolute bottom-0 left-[9px] top-0 w-0.5 ${dark ? "bg-[#333]" : "bg-black/20"}`} />
       <span className="relative text-[clamp(18px,1.75vw,25px)] font-extrabold leading-[1.02] tracking-[-0.02em]">
         {book.title}
@@ -72,27 +81,70 @@ export function BookCover({ book, className = "" }: { book: Book; className?: st
         <HashArt className="min-h-0 w-full flex-1" />
       )}
       <span className={`relative text-[15px] font-medium ${dark ? "text-[#d4d4d4]" : "text-railtext"}`}>{book.author || "—"}</span>
+    </>
+  );
+  if (standalone) {
+    return (
+      <div aria-hidden="true" className={cls}>
+        {inner}
+      </div>
+    );
+  }
+  return (
+    <Link href={`/book/?slug=${encodeURIComponent(book.slug)}`} className={cls}>
+      {inner}
     </Link>
   );
 }
 
 type Conference = { slug: string; name: string; year: number | null };
 
-/** A conference badge hanging from a lanyard. */
-export function ConferenceBadge({ conf, className = "" }: { conf: Conference; className?: string }) {
+function BadgeCard({ conf, tall }: { conf: Conference; tall: boolean }) {
+  return (
+    <span
+      className={`flex flex-col self-stretch overflow-hidden rounded-[14px] border-[3px] border-ink bg-white ${tall ? "aspect-[20/27]" : "aspect-[20/21] sm:aspect-[20/27]"}`}
+    >
+      <span aria-hidden="true" className="mt-3.5 h-2.5 w-11 shrink-0 self-center rounded-md border-[2.5px] border-ink" />
+      <span className="flex-auto px-3.5 pt-3 text-[19px] font-extrabold leading-[1.08] tracking-[-0.02em] sm:px-4 sm:pt-[18px] sm:text-[clamp(19px,1.95vw,28px)]">
+        {conf.name}
+      </span>
+      <span className="bg-ink px-4 pb-[13px] pt-3 text-xl font-bold text-btc">{conf.year ?? "—"}</span>
+    </span>
+  );
+}
+
+/**
+ * A conference badge hanging from a lanyard (a link to the conference). With `standalone`, it's the
+ * badge on the conference's own page: no lanyard, not a link.
+ */
+export function ConferenceBadge({
+  conf,
+  standalone = false,
+  strap = "h-6 sm:h-[92px]",
+  className = "",
+}: {
+  conf: Conference;
+  standalone?: boolean;
+  /** Lanyard length classes. */
+  strap?: string;
+  className?: string;
+}) {
+  if (standalone) {
+    return (
+      <div aria-hidden="true" className={`flex min-w-0 flex-col ${className}`}>
+        <BadgeCard conf={conf} tall />
+      </div>
+    );
+  }
   return (
     <Link
       href={`/conference/?slug=${encodeURIComponent(conf.slug)}`}
       className={`flex min-w-0 flex-col items-center text-ink no-underline ${className}`}
     >
-      <span aria-hidden="true" className="h-6 w-4 bg-ink sm:h-[92px]" />
+      <span aria-hidden="true" className={`w-4 bg-ink ${strap}`} />
       <span aria-hidden="true" className="-mt-0.5 h-3.5 w-8 rounded-[5px] border-[3px] border-ink" />
-      <span className="-mt-[3px] flex aspect-[20/21] flex-col self-stretch overflow-hidden rounded-[14px] border-[3px] border-ink bg-white sm:aspect-[20/27]">
-        <span aria-hidden="true" className="mt-3.5 h-2.5 w-11 shrink-0 self-center rounded-md border-[2.5px] border-ink" />
-        <span className="flex-auto px-3.5 pt-3 text-[19px] font-extrabold leading-[1.08] tracking-[-0.02em] sm:px-4 sm:pt-[18px] sm:text-[clamp(19px,1.95vw,28px)]">
-          {conf.name}
-        </span>
-        <span className="bg-ink px-4 pb-[13px] pt-3 text-xl font-bold text-btc">{conf.year ?? "—"}</span>
+      <span className="-mt-[3px] flex flex-col self-stretch">
+        <BadgeCard conf={conf} tall={false} />
       </span>
     </Link>
   );

@@ -5,18 +5,14 @@ import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { BookCover, ConferenceBadge } from "@/components/Covers";
 import { Spinner } from "@/components/Icons";
-import { apiGet, errorDetail } from "@/lib/api";
+import { LoadError } from "@/components/ui";
+import { getJson } from "@/lib/api";
 
 type BookItem = { id: number; slug: string; title: string; author: string };
 type ConferenceItem = { id: number; slug: string; name: string; year: number | null };
 /** null while loading, "error" if the request failed. */
 type Loaded<T> = T[] | null | "error";
 
-async function getList<T>(path: string): Promise<T[]> {
-  const res = await apiGet(path);
-  if (!res.ok) throw new Error(await errorDetail(res));
-  return (await res.json()) as T[];
-}
 
 function SectionHead({ id, title, href, link }: { id: string; title: string; href: string; link: string }) {
   return (
@@ -35,25 +31,17 @@ function Empty({ text }: { text: string }) {
   return <p className="m-0 py-8 text-grey">{text}</p>;
 }
 
-function Failed({ text }: { text: string }) {
-  return (
-    <p role="alert" className="m-0 py-8 font-semibold text-fail">
-      {text}
-    </p>
-  );
-}
-
 export default function DashboardPage() {
   const [books, setBooks] = useState<Loaded<BookItem>>(null);
   const [conferences, setConferences] = useState<Loaded<ConferenceItem>>(null);
 
   useEffect(() => {
     // Separate requests, so one failing list doesn't hide the other.
-    getList<BookItem>("/books").then(
+    getJson<BookItem[]>("/books").then(
       (list) => setBooks(list.slice(0, 5)),
       () => setBooks("error"),
     );
-    getList<ConferenceItem>("/conferences").then(
+    getJson<ConferenceItem[]>("/conferences").then(
       (list) => setConferences(list.slice(0, 5)),
       () => setConferences("error"),
     );
@@ -80,7 +68,7 @@ export default function DashboardPage() {
             {books === null ? (
               <Spinner label="Loading books" />
             ) : books === "error" ? (
-              <Failed text="Failed to load books." />
+              <LoadError>Failed to load books.</LoadError>
             ) : books.length === 0 ? (
               <Empty text="No books found." />
             ) : (
@@ -99,7 +87,7 @@ export default function DashboardPage() {
             {conferences === null ? (
               <Spinner label="Loading conferences" />
             ) : conferences === "error" ? (
-              <Failed text="Failed to load conferences." />
+              <LoadError>Failed to load conferences.</LoadError>
             ) : conferences.length === 0 ? (
               <Empty text="No conferences found." />
             ) : (

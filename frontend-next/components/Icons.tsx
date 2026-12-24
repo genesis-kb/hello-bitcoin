@@ -107,3 +107,31 @@ export function Logo({ size = 36 }: { size?: number }) {
   );
 }
 
+export const ClockIcon = () => (
+  <Stroke size={16}>
+    <circle cx="10" cy="10" r="7" />
+    <path d="M10 6.5V10l2.5 1.5" />
+  </Stroke>
+);
+
+export const MemoryIcon = () => (
+  <Stroke size={16}>
+    <rect x="4" y="4" width="12" height="12" rx="2" />
+    <path d="M8 1.5V4M12 1.5V4M8 16v2.5M12 16v2.5M1.5 8H4M1.5 12H4M16 8h2.5M16 12h2.5" />
+  </Stroke>
+);
+
+/** Green tick or red cross in a circle, for verdicts. */
+export function VerdictIcon({ ok, size = 18 }: { ok: boolean; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+      <circle cx="9" cy="9" r="8" fill={ok ? "var(--color-pass)" : "var(--color-fail)"} />
+      {ok ? (
+        <path d="M5.4 9.3l2.4 2.4 4.8-5" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      ) : (
+        <path d="M6.2 6.2l5.6 5.6M11.8 6.2l-5.6 5.6" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+      )}
+    </svg>
+  );
+}
+
