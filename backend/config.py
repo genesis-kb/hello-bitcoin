@@ -1,5 +1,6 @@
 """App settings — read from environment variables or .env file (with sensible defaults)."""
 
+import ipaddress
 import os
 import sys
 from pathlib import Path
@@ -59,6 +60,23 @@ ALLOWED_ORIGINS: list[str] = [
 # ── Rate Limiting ─────────────────────────────────────────────────────────────
 RATE_LIMIT_AUTH = os.getenv("RATE_LIMIT_AUTH", "10/minute")
 RATE_LIMIT_SUBMIT = os.getenv("RATE_LIMIT_SUBMIT", "20/minute")
+RATE_LIMIT_SSE_TICKET = os.getenv("RATE_LIMIT_SSE_TICKET", "30/minute")
+
+# Reverse proxies whose X-Forwarded-For header is trusted when deriving the client
+# IP for rate limiting: comma-separated IPs or CIDR ranges, e.g. "172.18.0.0/16".
+# The header is only read when the request itself comes from one of these, so a
+# client that reaches the app directly can't spoof it. Empty (the default) means
+# no proxy is trusted and the socket IP is used, which is right for an app with
+# no proxy in front but collapses every client to the proxy's IP when there is one.
+RATE_LIMIT_TRUSTED_PROXIES = [
+    ipaddress.ip_network(p.strip(), strict=False)
+    for p in os.getenv("RATE_LIMIT_TRUSTED_PROXIES", "").split(",")
+    if p.strip()
+]
+
+# ── SSE ───────────────────────────────────────────────────────────────────────
+# Max concurrent live-status streams a single user may hold open at once.
+SSE_MAX_STREAMS_PER_USER = max(1, int(os.getenv("SSE_MAX_STREAMS_PER_USER", "5")))
 
 # ── Docker judge pool ────────────────────────────────────────────────────────
 JUDGE_IMAGE = os.getenv("JUDGE_IMAGE", "hello-bitcoin-runner")

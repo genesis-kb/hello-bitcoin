@@ -3,15 +3,18 @@
 import asyncio
 import json
 import logging
+import time
 import uuid
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
+from starlette.background import BackgroundTask
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import get_current_user, get_user_for_sse
-from config import RATE_LIMIT_SUBMIT
+from config import RATE_LIMIT_SUBMIT, RATE_LIMIT_SSE_TICKET, SSE_MAX_STREAMS_PER_USER
 from limiter import limiter
 from db import AsyncSessionLocal, get_db
 from models import Problem, Submission, User
@@ -23,6 +26,113 @@ router = APIRouter(prefix="/submissions", tags=["submissions"])
 
 _SSE_TICKET_TTL = 60       # seconds — one-time ticket lifetime
 _SSE_TICKET_PREFIX = "sse_ticket:"
+_SSE_LEASE_PREFIX = "sse_leases:"
+_SSE_LEASE_TTL = 60        # seconds — an open stream renews its lease on every poll
+_REDIS_TIMEOUT = 2.0       # seconds — longest wait for one lease operation
+
+
+def _lease_key(user_id: int) -> str:
+    return f"{_SSE_LEASE_PREFIX}{user_id}"
+
+
+async def _bounded(awaitable):
+    """
+    Wait for a Redis lease operation, but at most _REDIS_TIMEOUT. The pool sets no
+    response timeout, so a Redis that accepts the connection but never answers
+    would otherwise hang the stream (or its release on disconnect). A timeout is
+    an ordinary exception, handled by the same fallbacks as Redis being down.
+    """
+    return await asyncio.wait_for(awaitable, _REDIS_TIMEOUT)
+
+
+async def _acquire_stream_slot(redis, user_id: int) -> str | None:
+    """
+    Take a lease on one of the user's concurrent-stream slots.
+
+    Each open stream holds its own lease: a member of a per-user sorted set,
+    scored by when it expires. Expired leases (a stream that crashed without
+    releasing) are dropped before counting, so they can't eat slots, and a
+    release only removes its own lease, so it can't corrupt the count for other
+    streams. Two acquires racing for the last slot may both be refused; neither
+    can push the user over the cap.
+
+    Returns the lease id (pass it to refresh/release), or None if the user is
+    already at SSE_MAX_STREAMS_PER_USER. Without Redis (dev/test) there is no
+    shared state, so streaming is allowed.
+    """
+    if redis is None:
+        return "local"
+    key = _lease_key(user_id)
+    lease = uuid.uuid4().hex
+    now = time.time()
+    try:
+        count = await _bounded(_add_lease(redis, key, lease, now))
+    except Exception:
+        # Redis is down: let the stream run uncounted rather than fail with a 500,
+        # as refresh and release already do. Refresh/release of this lease then
+        # fail or no-op harmlessly.
+        logger.warning("Failed to take an SSE lease for user %d; streaming uncounted", user_id)
+        return lease
+    if count > SSE_MAX_STREAMS_PER_USER:
+        # Over the cap: refuse, even if removing the lease fails (it then expires on its own).
+        await _release_stream_slot(redis, user_id, lease)
+        return None
+    return lease
+
+
+async def _add_lease(redis, key: str, lease: str, now: float) -> int:
+    """Drop expired leases, add this one, and return how many leases the user now holds."""
+    pipe = redis.pipeline(transaction=True)
+    pipe.zremrangebyscore(key, "-inf", now)
+    pipe.zadd(key, {lease: now + _SSE_LEASE_TTL})
+    pipe.zcard(key)
+    pipe.expire(key, _SSE_LEASE_TTL)
+    _, _, count, _ = await pipe.execute()
+    return count
+
+
+async def _refresh_stream_slot(redis, user_id: int, lease: str) -> bool:
+    """
+    Push the lease's expiry forward. If the lease already expired (one database
+    check took longer than the TTL), it is added back only if the user still has a
+    free slot, checked the same way as a new stream: add, count, and take it out
+    again if that went over the cap. Only the stream itself refreshes, and only
+    while it runs, so a released lease isn't revived.
+
+    Returns False when the lease had expired and every slot is now taken: the
+    stream must stop, so running streams never go over the cap. Returns True
+    otherwise, including without Redis or when Redis fails (a Redis outage
+    doesn't cut streams off).
+    """
+    if redis is None:
+        return True
+    key = _lease_key(user_id)
+
+    async def renew() -> bool:
+        now = time.time()
+        if await redis.zscore(key, lease) is not None:
+            await redis.zadd(key, {lease: now + _SSE_LEASE_TTL}, xx=True)
+            await redis.expire(key, _SSE_LEASE_TTL)
+            return True
+        return await _add_lease(redis, key, lease, now) <= SSE_MAX_STREAMS_PER_USER
+
+    try:
+        kept = await _bounded(renew())
+    except Exception:
+        logger.warning("Failed to refresh SSE lease for user %d", user_id)
+        return True
+    if not kept:
+        await _release_stream_slot(redis, user_id, lease)
+    return kept
+
+
+async def _release_stream_slot(redis, user_id: int, lease: str) -> None:
+    if redis is None:
+        return
+    try:
+        await _bounded(redis.zrem(_lease_key(user_id), lease))
+    except Exception:
+        logger.warning("Failed to release SSE lease for user %d", user_id)
 
 
 # ── Submit ────────────────────────────────────────────────────────────────────
@@ -71,6 +181,9 @@ async def submit(
 # ── SSE ticket — short-lived one-time credential for the stream ───────────────
 
 @router.post("/{submission_id}/stream-ticket", status_code=201)
+# One budget per client across all submissions: the default scope is the URL, which
+# includes the submission id and would give every submission its own budget.
+@limiter.shared_limit(RATE_LIMIT_SSE_TICKET, scope="sse_ticket")
 async def create_stream_ticket(
     submission_id: int,
     request: Request,
@@ -132,37 +245,59 @@ async def stream_submission(
     if submission.user_id != current_user.id and current_user.role != "admin":
         raise HTTPException(403, "Access denied.")
 
+    # Cap how many streams one user can hold open at once, so a client can't
+    # open unbounded EventSource connections (each polls the DB every 0.75s).
+    redis = getattr(req.app.state, "redis_pool", None)
+    lease = await _acquire_stream_slot(redis, current_user.id)
+    if lease is None:
+        raise HTTPException(
+            429,
+            f"Too many concurrent streams (max {SSE_MAX_STREAMS_PER_USER}). "
+            "Close an existing stream and retry.",
+        )
+
     async def event_generator():
         poll_interval = 0.75  # seconds between DB checks
         max_wait = 300        # 5-minute timeout before giving up
         elapsed = 0.0
 
-        while elapsed < max_wait:
-            async with AsyncSessionLocal() as poll_db:
-                fresh = await poll_db.get(Submission, submission_id)
+        try:
+            while elapsed < max_wait:
+                async with AsyncSessionLocal() as poll_db:
+                    fresh = await poll_db.get(Submission, submission_id)
 
-            if fresh is None:
-                break
+                if fresh is None:
+                    break
 
-            data = {
-                "id": fresh.id,
-                "status": fresh.status,
-                "verdict": fresh.verdict,
-                "score": fresh.score,
-                "cases_total": fresh.cases_total,
-                "cases_passed": fresh.cases_passed,
-                "time_ms": fresh.time_ms,
-                "memory_peak_kb": fresh.memory_peak_kb,
-            }
-            yield f"data: {json.dumps(data)}\n\n"
+                data = {
+                    "id": fresh.id,
+                    "status": fresh.status,
+                    "verdict": fresh.verdict,
+                    "score": fresh.score,
+                    "cases_total": fresh.cases_total,
+                    "cases_passed": fresh.cases_passed,
+                    "time_ms": fresh.time_ms,
+                    "memory_peak_kb": fresh.memory_peak_kb,
+                }
+                yield f"data: {json.dumps(data)}\n\n"
 
-            if fresh.status in ("DONE", "ERROR"):
-                break
+                if fresh.status in ("DONE", "ERROR"):
+                    break
 
-            await asyncio.sleep(poll_interval)
-            elapsed += poll_interval
+                await asyncio.sleep(poll_interval)
+                elapsed += poll_interval
+                if not await _refresh_stream_slot(redis, current_user.id, lease):
+                    # Stalled past the lease TTL and the slot was taken meanwhile: stop,
+                    # so the user's running streams stay within the cap.
+                    break
 
-        yield "event: close\ndata: {}\n\n"
+            yield "event: close\ndata: {}\n\n"
+        finally:
+            # Release this stream's lease when the generator ends, including on error.
+            # On disconnect Starlette cancels this generator through anyio, which cancels
+            # every later await in the scope too; shield the release so it reaches Redis.
+            with anyio.CancelScope(shield=True):
+                await _release_stream_slot(redis, current_user.id, lease)
 
     return StreamingResponse(
         event_generator(),
@@ -171,6 +306,10 @@ async def stream_submission(
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",  # Disable Nginx buffering
         },
+        # Starlette runs this after the response ends, normally or on disconnect. It
+        # covers a client that leaves before the generator starts, when the `finally`
+        # above never runs. Releasing twice is harmless (ZREM of a missing member).
+        background=BackgroundTask(_release_stream_slot, redis, current_user.id, lease),
     )
 
 

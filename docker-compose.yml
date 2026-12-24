@@ -18,6 +18,10 @@ x-common-env: &common-env
   # Secure rate-limit defaults
   RATE_LIMIT_AUTH: ${RATE_LIMIT_AUTH:-10/minute}
   RATE_LIMIT_SUBMIT: ${RATE_LIMIT_SUBMIT:-20/minute}
+  RATE_LIMIT_SSE_TICKET: ${RATE_LIMIT_SSE_TICKET:-30/minute}
+  # IPs/CIDRs of a reverse proxy you control in front of the API (empty: none).
+  RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES:-}
+  SSE_MAX_STREAMS_PER_USER: ${SSE_MAX_STREAMS_PER_USER:-5}
 
 services:
 
