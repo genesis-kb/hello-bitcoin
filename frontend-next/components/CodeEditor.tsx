@@ -36,13 +36,12 @@ function langExtension(lang: Language) {
   return python();
 }
 
-function makeState(doc: string, lang: Language) {
+function makeState(doc: string, lang: Language, label: string, readOnly: boolean) {
   return EditorState.create({
     doc,
     extensions: [
       lineNumbers(),
-      highlightActiveLineGutter(),
-      highlightActiveLine(),
+      readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [highlightActiveLineGutter(), highlightActiveLine()],
       history(),
       indentOnInput(),
       bracketMatching(),
@@ -50,7 +49,7 @@ function makeState(doc: string, lang: Language) {
       langExtension(lang),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       EditorView.lineWrapping,
-      EditorView.contentAttributes.of({ "aria-label": "Code editor" }),
+      EditorView.contentAttributes.of({ "aria-label": label }),
       theme,
     ],
   });
@@ -62,13 +61,20 @@ type Props = {
   language: Language;
   /** Code to show the first time each language is opened (the starter code). */
   initialFor: (lang: Language) => string;
+  /** Accessible name, when a page has more than one editor. */
+  label?: string;
+  /** Show code without letting it be edited (the submission page). */
+  readOnly?: boolean;
 };
 
 /**
  * Keeps each language's editor state separately, so switching languages and back keeps the code and
  * its undo history.
  */
-export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor({ language, initialFor }, ref) {
+export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
+  { language, initialFor, label = "Code editor", readOnly = false },
+  ref,
+) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const saved = useRef<Partial<Record<Language, EditorState>>>({});
@@ -78,7 +84,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
 
   useEffect(() => {
     if (!host.current) return;
-    const v = new EditorView({ state: makeState(initialFor(current.current), current.current), parent: host.current });
+    const v = new EditorView({ state: makeState(initialFor(current.current), current.current, label, readOnly), parent: host.current });
     view.current = v;
     // Line heights are measured with the fallback font if Fragment Mono hasn't loaded yet,
     // which puts line numbers out of step with wrapped lines. Measure again once fonts are in.
@@ -96,8 +102,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (!v || language === current.current) return;
     saved.current[current.current] = v.state;
     current.current = language;
-    v.setState(saved.current[language] ?? makeState(initialFor(language), language));
-  }, [language, initialFor]);
+    v.setState(saved.current[language] ?? makeState(initialFor(language), language, label, readOnly));
+  }, [language, initialFor, label, readOnly]);
 
   return <div ref={host} className="h-full min-h-0" />;
 });

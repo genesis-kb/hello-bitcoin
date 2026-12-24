@@ -135,6 +135,13 @@ export function VerdictIcon({ ok, size = 18 }: { ok: boolean; size?: number }) {
   );
 }
 
+export const CopyIcon = () => (
+  <Stroke size={16}>
+    <rect x="7" y="7" width="9.5" height="9.5" rx="1.5" />
+    <path d="M13 7V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v6.5A1.5 1.5 0 0 0 5 13h2" />
+  </Stroke>
+);
+
 export const LogoutIcon = () => (
   <Stroke>
     <path d="M8 3.5H5A1.5 1.5 0 0 0 3.5 5v10A1.5 1.5 0 0 0 5 16.5h3M12.5 6.5 16 10l-3.5 3.5M16 10H8" />
