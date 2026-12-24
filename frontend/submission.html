@@ -185,43 +185,86 @@
       });
 
       if (sub.status !== 'DONE' && sub.status !== 'ERROR') {
-        const streamUrl = `/api/submissions/${subId}/stream`;
+        const showCompileError = (full) => {
+          if (full.compile_error) {
+            document.getElementById('compile-err-wrap').classList.remove('hidden');
+            document.getElementById('compile-err-text').textContent = full.compile_error;
+          }
+        };
+
+        // Without the live stream (no ticket, the stream refused at the per-user cap, or
+        // ended before the verdict), check every 2 s instead; give up after 5 failures in a row.
+        let failures = 0;
+        // A check that hangs counts as a failure after 10 s, so the page can't get stuck on it.
+        const within10s = (promise) => Promise.race([
+          promise,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 10000)),
+        ]);
+        const poll = async () => {
+          try {
+            const r = await within10s(apiGet(`/submissions/${subId}`));
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const s = await within10s(r.json());
+            failures = 0;
+            updateUI(s);
+            if (s.status === 'DONE' || s.status === 'ERROR') {
+              showCompileError(s);
+              return;
+            }
+          } catch (_) {
+            if (++failures >= 5) {
+              const note = document.createElement('p');
+              note.className = 'mt-2 text-xs text-red-400';
+              note.textContent = 'Lost contact with the server. Reload the page to see the latest status.';
+              document.getElementById('verdict-wrap').appendChild(note);
+              return;
+            }
+          }
+          setTimeout(poll, 2000);
+        };
+
         // V1: fetch a short-lived one-time ticket so the access token never
         // appears in the SSE URL (and therefore in Uvicorn/proxy access logs).
-        let esUrl = streamUrl;
+        // EventSource can't send the token any other way, so without a ticket
+        // (for example when ticket requests are rate-limited) poll instead.
+        let ticket = null;
         try {
           const ticketRes = await apiPost(`/submissions/${subId}/stream-ticket`, {});
-          if (ticketRes.ok) {
-            const { ticket } = await ticketRes.json();
-            esUrl = `${streamUrl}?ticket=${ticket}`;
-          }
-        } catch (_) {
-          // Fall back to unauthenticated stream if ticket fetch fails
+          if (ticketRes.ok) ticket = (await ticketRes.json()).ticket;
+        } catch (_) { }
+        if (!ticket) {
+          poll();
+          return;
         }
-        const es = new EventSource(esUrl);
+
+        const es = new EventSource(`/api/submissions/${subId}/stream?ticket=${encodeURIComponent(ticket)}`);
+        let ended = false;
+        const end = (finished) => {
+          if (ended) return;
+          ended = true;
+          es.close();
+          if (!finished) poll();
+        };
 
         es.onmessage = (e) => {
           try {
             const data = JSON.parse(e.data);
             updateUI(data);
             if (data.status === 'DONE' || data.status === 'ERROR') {
-              es.close();
+              end(true);
               if (data.verdict === 'CE') {
                 apiGet(`/submissions/${subId}`)
                   .then(r => r.json())
-                  .then(full => {
-                    if (full.compile_error) {
-                      document.getElementById('compile-err-wrap').classList.remove('hidden');
-                      document.getElementById('compile-err-text').textContent = full.compile_error;
-                    }
-                  });
+                  .then(showCompileError);
               }
             }
           } catch { }
         };
 
-        es.addEventListener('close', () => es.close());
-        es.onerror = () => es.close();
+        // The stream closes on its own (or fails, e.g. 429 at the stream cap) before a
+        // verdict arrives: carry on by polling.
+        es.addEventListener('close', () => end(false));
+        es.onerror = () => end(false);
       }
     }
 
