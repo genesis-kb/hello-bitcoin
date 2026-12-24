@@ -12,6 +12,7 @@ import {
   ConferencesIcon,
   DashboardIcon,
   Logo,
+  LogoutIcon,
   MenuIcon,
   SubmissionsIcon,
 } from "./Icons";
@@ -69,7 +70,79 @@ function Account({ user, ready, large = false }: { user: User | null; ready: boo
   );
 }
 
-export function Rail({ active, user, ready }: { active?: NavKey; user: User | null; ready: boolean }) {
+/** Icons-only rail, for pages that need the width (the problem page). */
+function CompactRail({ items, active, user, ready }: { items: NavItem[]; active?: NavKey; user: User | null; ready: boolean }) {
+  return (
+    <aside
+      aria-label="Site"
+      className="sticky top-0 hidden h-screen w-[72px] shrink-0 flex-col gap-[26px] bg-btc py-[18px] pl-3 text-ink lg:flex"
+    >
+      <Link href="/" aria-label="Hello Bitcoin dashboard" className="mr-3 flex justify-center">
+        <Logo />
+      </Link>
+      <nav aria-label="Main" className="flex flex-col gap-1.5">
+        {items.map((item) => {
+          const current = item.key === active;
+          return (
+            <Link
+              key={item.key}
+              href={item.href}
+              aria-label={item.label}
+              title={item.label}
+              aria-current={current ? "page" : undefined}
+              className={
+                current
+                  ? "flex h-12 items-center justify-center rounded-l-xl bg-white"
+                  : "mr-3 flex h-12 items-center justify-center rounded-xl hover:bg-black/10"
+              }
+            >
+              {item.icon}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="mr-3 mt-auto flex flex-col items-center gap-2.5">
+        {ready && user ? (
+          <>
+            <span
+              title={`Signed in as ${user.username}`}
+              aria-hidden="true"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-ink text-[15px] font-extrabold uppercase text-btc"
+            >
+              {user.username.slice(0, 1)}
+            </span>
+            <span className="sr-only">Signed in as {user.username}</span>
+            <button
+              type="button"
+              onClick={logout}
+              aria-label="Log out"
+              title="Log out"
+              className="flex h-11 w-11 items-center justify-center rounded-[10px] border-2 border-ink"
+            >
+              <LogoutIcon />
+            </button>
+          </>
+        ) : ready ? (
+          <Link href="/login/" className="text-sm font-bold">
+            Log in
+          </Link>
+        ) : null}
+      </div>
+    </aside>
+  );
+}
+
+export function Rail({
+  active,
+  user,
+  ready,
+  compact = false,
+}: {
+  active?: NavKey;
+  user: User | null;
+  ready: boolean;
+  compact?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const openButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -112,6 +185,9 @@ export function Rail({ active, user, ready }: { active?: NavKey; user: User | nu
   return (
     <>
       {/* Wide screens: the rail */}
+      {compact ? (
+        <CompactRail items={items} active={active} user={user} ready={ready} />
+      ) : (
       <aside
         aria-label="Site"
         className="sticky top-0 hidden h-screen w-[232px] shrink-0 flex-col gap-8 bg-btc py-6 pl-[18px] text-ink lg:flex"
@@ -143,6 +219,7 @@ export function Rail({ active, user, ready }: { active?: NavKey; user: User | nu
           <Account user={user} ready={ready} />
         </div>
       </aside>
+      )}
 
       {/* Phones and narrow screens: top bar */}
       <header className="sticky top-0 z-30 flex items-center justify-between bg-btc py-2.5 pl-4 pr-2 text-ink lg:hidden">
