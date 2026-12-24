@@ -37,13 +37,14 @@ The design follows the redesign mocks: an orange rail on the left, Schibsted Gro
 | `components/AppShell.tsx` | Page frame: the rail plus the login and admin guards |
 | `components/Rail.tsx` | The orange rail, and the top bar and menu on phones |
 | `components/Covers.tsx` | Book covers and conference badges |
+| `components/ui.tsx` | Page titles, back links, filter chips, problem rows with Solved / Attempted / Not started |
 | `lib/api.ts` | API client: tokens, fetch with refresh on 401, login redirects (port of `frontend/app.js`) |
 
 ## Pages ported so far
 
 - [x] Log in / Register (`/login/`)
 - [x] Dashboard (`/`)
-- [ ] Books, book, conferences, conference
+- [x] Books, book, conferences, conference (`/books/`, `/book/?slug=`, `/conferences/`, `/conference/?slug=`)
 - [ ] Problem page
 - [ ] Submissions, submission
 - [ ] Admin pages
