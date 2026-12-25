@@ -14,10 +14,10 @@ from pathlib import Path
 # Ensure the backend/ directory is on the path regardless of where this is run from.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from config import ADMIN_EMAIL
+from config import ADMIN_EMAIL, ADMIN_PASSWORD, DEFAULT_ADMIN_PASSWORD, IS_DEV
 from db import AsyncSessionLocal, init_db
 from models import Problem, TestCase, User, Book, BookChapter, Conference
-from auth import hash_password
+from auth import hash_password, verify_password
 from sqlalchemy import select
 
 # ─── Problem definitions ──────────────────────────────────────────────────────
@@ -109,26 +109,63 @@ PROBLEMS = [
 
 # ─── Seeding logic ────────────────────────────────────────────────────────────
 
+# Outside development the seed admin's password must be at least this long:
+# NIST SP 800-63B's minimum for a password that is the only login factor.
+MIN_ADMIN_PASSWORD_LENGTH = 15
+
+
+def admin_password_problem(password: str, is_dev: bool) -> str | None:
+    """Why `password` can't be the seed admin's password, or None if it can."""
+    if not password:
+        return f"set ADMIN_PASSWORD to the seed admin's password (at least {MIN_ADMIN_PASSWORD_LENGTH} characters)."
+    if is_dev:
+        return None
+    if password == DEFAULT_ADMIN_PASSWORD:
+        return (f"ADMIN_PASSWORD is the old default '{DEFAULT_ADMIN_PASSWORD}', "
+                "which is only allowed with APP_ENV=development.")
+    if len(password) < MIN_ADMIN_PASSWORD_LENGTH:
+        return (f"ADMIN_PASSWORD must be at least {MIN_ADMIN_PASSWORD_LENGTH} characters "
+                "outside APP_ENV=development.")
+    return None
+
+
+async def ensure_admin(db, password: str, is_dev: bool) -> User:
+    """Create the seed admin. Outside development, an admin that an earlier seed
+    left on the old default password gets `password` instead."""
+    existing = (await db.execute(select(User).where(User.email == ADMIN_EMAIL))).scalar_one_or_none()
+    if not existing:
+        admin = User(
+            username="admin",
+            email=ADMIN_EMAIL,
+            password_hash=hash_password(password),
+            role="admin",
+        )
+        db.add(admin)
+        await db.commit()
+        await db.refresh(admin)
+        shown = password if password == DEFAULT_ADMIN_PASSWORD else "(password from ADMIN_PASSWORD)"
+        print(f"✓ Created admin user: {ADMIN_EMAIL} / {shown}")
+        return admin
+    if existing.role != "admin":
+        # Someone else's account: don't touch its password.
+        print(f"  WARNING: {ADMIN_EMAIL} belongs to a '{existing.role}' account, not an admin; left unchanged.")
+    elif not is_dev and verify_password(DEFAULT_ADMIN_PASSWORD, existing.password_hash):
+        existing.password_hash = hash_password(password)
+        await db.commit()
+        print(f"✓ Changed {ADMIN_EMAIL}'s password from the old default to the one in ADMIN_PASSWORD")
+    else:
+        print(f"  Admin user already exists: {ADMIN_EMAIL}")
+    return existing
+
+
 async def seed():
+    refusal = admin_password_problem(ADMIN_PASSWORD, IS_DEV)
+    if refusal:
+        sys.exit(f"FATAL: {refusal}")
     await init_db()
 
     async with AsyncSessionLocal() as db:
-        # Admin user
-        existing = (await db.execute(select(User).where(User.email == ADMIN_EMAIL))).scalar_one_or_none()
-        if not existing:
-            admin = User(
-                username="admin",
-                email=ADMIN_EMAIL,
-                password_hash=hash_password("admin1234"),
-                role="admin",
-            )
-            db.add(admin)
-            await db.commit()
-            await db.refresh(admin)
-            print(f"✓ Created admin user: {ADMIN_EMAIL} / admin1234")
-        else:
-            admin = existing
-            print(f"  Admin user already exists: {ADMIN_EMAIL}")
+        admin = await ensure_admin(db, ADMIN_PASSWORD, IS_DEV)
 
         # Books
         book1 = (await db.execute(select(Book).where(Book.slug == "programming-bitcoin"))).scalar_one_or_none()

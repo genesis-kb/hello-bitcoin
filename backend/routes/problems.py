@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import get_current_user_optional
+from permissions import can_view_problem, has_permission, owns, visible_problems
 from db import get_db
 from models import Problem, TestCase, User, BookChapter, Book
 from schemas import ProblemDetail, ProblemListItem, TestCaseOut
@@ -17,10 +18,11 @@ async def list_problems(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_user_optional),
 ):
-    """List all published problems (admins see unpublished too)."""
+    """List published problems (reviewers and admins see all, authors also their own drafts)."""
     q = select(Problem).order_by(Problem.order_index, Problem.id)
-    if not (current_user and current_user.role == "admin"):
-        q = q.where(Problem.is_published.is_(True))
+    visible = visible_problems(current_user)
+    if visible is not None:
+        q = q.where(visible)
     result = await db.execute(q)
     return result.scalars().all()
 
@@ -39,13 +41,13 @@ async def get_problem(
 
     if not problem:
         raise HTTPException(404, "Problem not found.")
-    if not problem.is_published and not (current_user and current_user.role == "admin"):
+    if not can_view_problem(current_user, problem):
         raise HTTPException(404, "Problem not found.")
 
     # V1: also hide problems whose parent conference or book is unpublished,
     # matching the behaviour of the book/conference problem list endpoints.
-    is_admin = current_user and current_user.role == "admin"
-    if not is_admin:
+    # Reviewers and admins see them anyway, and an author can always open their own.
+    if not (has_permission(current_user, "content.view_unpublished") or owns(current_user, problem)):
         if problem.source_type == "conference" and problem.conference:
             if not problem.conference.is_published:
                 raise HTTPException(404, "Problem not found.")

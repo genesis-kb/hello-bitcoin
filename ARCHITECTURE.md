@@ -139,4 +139,4 @@ arq worker.WorkerSettings
 ### 5. Access
 - **Web UI & Frontend:** [http://localhost:8001](http://localhost:8001)
 - **Interactive API Docs:** [http://localhost:8001/docs](http://localhost:8001/docs)
-- **Admin Login:** `admin@example.com` / `admin1234`
+- **Admin Login:** In development (`APP_ENV=development`, `dev` or `test`), `admin@example.com` / `admin1234`. Otherwise, set `ADMIN_PASSWORD` to a password of at least 15 characters other than `admin1234` before running `seed.py`, and log in with that. If an earlier seed left the admin on `admin1234`, `seed.py` changes it to `ADMIN_PASSWORD`.

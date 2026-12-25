@@ -47,6 +47,12 @@ REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 # Used ONLY by seed.py to create the initial admin user.
 # Registration no longer auto-promotes any email to admin.
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@example.com")
+# The seed admin's password. Outside development seed.py refuses it unless it is set,
+# at least 15 characters and not the old default, so a shared deployment never runs
+# with a known password.
+DEFAULT_ADMIN_PASSWORD = "admin1234"
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD") or (DEFAULT_ADMIN_PASSWORD if _is_dev else "")
+IS_DEV = _is_dev
 
 # ── CORS ─────────────────────────────────────────────────────────────────────
 # Comma-separated list of allowed origins. Wildcard "*" is NOT allowed when

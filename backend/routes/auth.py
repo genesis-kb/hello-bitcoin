@@ -19,7 +19,8 @@ from auth import (
 )
 from db import get_db
 from models import User
-from schemas import LoginRequest, RefreshRequest, RegisterRequest, TokenResponse, UserOut
+from permissions import permissions_of
+from schemas import LoginRequest, MeOut, RefreshRequest, RegisterRequest, TokenResponse, UserOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -137,6 +138,6 @@ async def logout(
         await revoke_refresh_jti(redis, jti)
 
 
-@router.get("/me", response_model=UserOut)
+@router.get("/me", response_model=MeOut)
 async def me(user: User = Depends(get_current_user)):
-    return user
+    return MeOut(**UserOut.model_validate(user).model_dump(), permissions=sorted(permissions_of(user)))

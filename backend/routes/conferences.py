@@ -4,6 +4,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import get_current_user_optional
+from permissions import has_permission, visible_problems
 from db import get_db
 from models import Conference, Problem, User
 from schemas import ConferenceListItem, ConferenceDetail, ProblemListItem
@@ -16,7 +17,7 @@ async def list_conferences(
     current_user: User | None = Depends(get_current_user_optional),
 ):
     q = select(Conference).order_by(Conference.year.desc().nulls_last(), Conference.name)
-    if not (current_user and current_user.role == "admin"):
+    if not has_permission(current_user, "content.view_unpublished"):
         q = q.where(Conference.is_published.is_(True))
     result = await db.execute(q)
     return result.scalars().all()
@@ -34,7 +35,7 @@ async def get_conference(
     
     if not conference:
         raise HTTPException(404, "Conference not found.")
-    if not conference.is_published and not (current_user and current_user.role == "admin"):
+    if not conference.is_published and not has_permission(current_user, "content.view_unpublished"):
         raise HTTPException(404, "Conference not found.")
         
     return conference
@@ -47,7 +48,7 @@ async def get_conference_problems(
     current_user: User | None = Depends(get_current_user_optional),
 ):
     q = select(Conference).where(Conference.slug == slug)
-    if not (current_user and current_user.role == "admin"):
+    if not has_permission(current_user, "content.view_unpublished"):
         q = q.where(Conference.is_published.is_(True))
     conference = (await db.execute(q)).scalar_one_or_none()
     
@@ -55,8 +56,9 @@ async def get_conference_problems(
         raise HTTPException(404, "Conference not found.")
         
     prob_q = select(Problem).where(Problem.conference_id == conference.id).order_by(Problem.order_index, Problem.id)
-    if not (current_user and current_user.role == "admin"):
-        prob_q = prob_q.where(Problem.is_published.is_(True))
+    visible = visible_problems(current_user)
+    if visible is not None:
+        prob_q = prob_q.where(visible)
         
     result = await db.execute(prob_q)
     return result.scalars().all()

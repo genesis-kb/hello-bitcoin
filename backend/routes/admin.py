@@ -6,7 +6,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 import re
 
-from auth import require_admin
+from permissions import can_edit_problem, has_permission, owns, require_permission
 from db import get_db
 from judge.checker import validate_checker_syntax
 from models import Problem, Submission, TestCase, User, Conference, Book, BookChapter
@@ -34,12 +34,59 @@ def generate_slug(title: str) -> str:
     return slug.strip('-')
 
 
+async def _problem_to_edit(db: AsyncSession, problem_id: str, user: User) -> Problem:
+    """The problem, if `user` may change it (#30): 404 if they can't see it, 403 if it's published."""
+    problem = await db.get(Problem, problem_id)
+    if not problem or not (has_permission(user, "problems.edit_any") or owns(user, problem)):
+        raise HTTPException(404, "Problem not found.")
+    if not can_edit_problem(user, problem):
+        raise HTTPException(
+            403,
+            "This problem is published, so only a reviewer or admin can change it. "
+            "Ask one to unpublish it first.",
+        )
+    return problem
+
+
+def _check_may_publish(user: User, is_published: bool | None) -> None:
+    """Authors can't publish: that is the reviewer's step (#30)."""
+    if is_published and not has_permission(user, "problems.publish"):
+        raise HTTPException(403, "Only reviewers and admins can publish a problem.")
+
+
+async def _has_submissions(db: AsyncSession, problems_where) -> bool:
+    """Whether any problem matching `problems_where` has submissions."""
+    row = (await db.execute(
+        select(Submission.id).join(Problem, Submission.problem_id == Problem.id).where(problems_where).limit(1)
+    )).first()
+    return row is not None
+
+
+# The active admins, locked until the transaction ends (SELECT ... FOR UPDATE on
+# Postgres), in id order so that concurrent callers wait for each other rather than deadlock.
+_ACTIVE_ADMIN_IDS = (
+    select(User.id).where(User.role == "admin", User.is_active.is_(True)).order_by(User.id).with_for_update()
+)
+
+
+async def _is_last_active_admin(db: AsyncSession, user: User) -> bool:
+    """Whether `user` is the only active admin.
+
+    Locks the active admins' rows for the rest of the transaction, so if two admins
+    demote each other at the same moment, the second waits for the first to commit
+    and then sees one admin left. SQLite ignores the lock; it is for local development.
+    """
+    if user.role != "admin" or not user.is_active:
+        return False
+    return (await db.execute(_ACTIVE_ADMIN_IDS)).scalars().all() == [user.id]
+
+
 # ── Stats ─────────────────────────────────────────────────────────────────────
 
 @router.get("/stats")
 async def get_stats(
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("stats.view")),
 ):
     problems_total = (await db.execute(select(func.count()).select_from(Problem))).scalar()
     problems_published = (await db.execute(
@@ -70,7 +117,7 @@ async def get_stats(
 async def create_conference(
     body: ConferenceCreateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.manage")),
 ):
     existing = (await db.execute(select(Conference).where(Conference.slug == body.slug))).scalar_one_or_none()
     if existing:
@@ -94,7 +141,7 @@ async def update_conference(
     conf_id: int,
     body: ConferenceUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.manage")),
 ):
     conf = await db.get(Conference, conf_id)
     if not conf:
@@ -112,11 +159,16 @@ async def update_conference(
 async def delete_conference(
     conf_id: int,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.delete")),
 ):
     conf = await db.get(Conference, conf_id)
     if not conf:
         raise HTTPException(404, "Conference not found.")
+    # Deleting cascades to its problems, and submissions can't lose their problem.
+    if await _has_submissions(db, Problem.conference_id == conf_id):
+        raise HTTPException(
+            409, "Problems in this conference have submissions, so it can't be deleted. Unpublish it instead."
+        )
     await db.delete(conf)
     await db.commit()
 
@@ -127,7 +179,7 @@ async def delete_conference(
 async def create_book(
     body: BookCreateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.manage")),
 ):
     existing = (await db.execute(select(Book).where(Book.slug == body.slug))).scalar_one_or_none()
     if existing:
@@ -151,7 +203,7 @@ async def update_book(
     book_id: int,
     body: BookUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.manage")),
 ):
     book = await db.get(Book, book_id)
     if not book:
@@ -169,11 +221,17 @@ async def update_book(
 async def delete_book(
     book_id: int,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.delete")),
 ):
     book = await db.get(Book, book_id)
     if not book:
         raise HTTPException(404, "Book not found.")
+    # Deleting cascades to its chapters and problems, and submissions can't lose their problem.
+    chapter_ids = select(BookChapter.id).where(BookChapter.book_id == book_id)
+    if await _has_submissions(db, Problem.book_chapter_id.in_(chapter_ids)):
+        raise HTTPException(
+            409, "Problems in this book have submissions, so it can't be deleted. Unpublish it instead."
+        )
     await db.delete(book)
     await db.commit()
 
@@ -185,7 +243,7 @@ async def create_chapter(
     book_id: int,
     body: BookChapterCreateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.manage")),
 ):
     book = await db.get(Book, book_id)
     if not book:
@@ -222,7 +280,7 @@ async def update_chapter(
     chapter_id: int,
     body: BookChapterUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.manage")),
 ):
     chapter = await db.get(BookChapter, chapter_id)
     if not chapter:
@@ -240,11 +298,15 @@ async def update_chapter(
 async def delete_chapter(
     chapter_id: int,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.delete")),
 ):
     chapter = await db.get(BookChapter, chapter_id)
     if not chapter:
         raise HTTPException(404, "Chapter not found.")
+    if await _has_submissions(db, Problem.book_chapter_id == chapter_id):
+        raise HTTPException(
+            409, "Problems in this chapter have submissions, so it can't be deleted. Unpublish them instead."
+        )
     await db.delete(chapter)
     await db.commit()
 
@@ -254,9 +316,9 @@ async def delete_chapter(
 @router.get("/problems", response_model=list[ProblemListItem])
 async def list_all_problems(
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    user: User = Depends(require_permission("problems.create")),
 ):
-    result = await db.execute(
+    q = (
         select(Problem)
         .options(
             selectinload(Problem.conference),
@@ -265,7 +327,9 @@ async def list_all_problems(
         )
         .order_by(Problem.order_index, Problem.id)
     )
-    problems = result.scalars().all()
+    if not has_permission(user, "problems.edit_any"):
+        q = q.where(Problem.created_by == user.id)  # authors: their own problems
+    problems = (await db.execute(q)).scalars().all()
     out = []
     for p in problems:
         item = ProblemListItem.model_validate(p)
@@ -284,8 +348,9 @@ async def list_all_problems(
 async def create_problem(
     body: ProblemCreateRequest,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
+    user: User = Depends(require_permission("problems.create")),
 ):
+    _check_may_publish(user, body.is_published)
     slug_id = generate_slug(body.title)
     existing = await db.get(Problem, slug_id)
     if existing:
@@ -310,7 +375,7 @@ async def create_problem(
         time_limit=body.time_limit,
         memory_limit=body.memory_limit,
         is_published=body.is_published,
-        created_by=admin.id,
+        created_by=user.id,
     )
     db.add(problem)
     await db.commit()
@@ -322,10 +387,10 @@ async def create_problem(
 async def get_admin_problem(
     problem_id: str,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    user: User = Depends(require_permission("problems.create")),
 ):
     problem = await db.get(Problem, problem_id)
-    if not problem:
+    if not problem or not (has_permission(user, "problems.edit_any") or owns(user, problem)):
         raise HTTPException(404, "Problem not found.")
     tc_result = await db.execute(
         select(TestCase).where(TestCase.problem_id == problem_id).order_by(TestCase.order_index)
@@ -339,11 +404,10 @@ async def update_problem(
     problem_id: str,
     body: ProblemUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    user: User = Depends(require_permission("problems.create")),
 ):
-    problem = await db.get(Problem, problem_id)
-    if not problem:
-        raise HTTPException(404, "Problem not found.")
+    problem = await _problem_to_edit(db, problem_id, user)
+    _check_may_publish(user, body.is_published)
 
     new_checker = body.model_dump(exclude_none=True).get("checker_code")
     if new_checker:
@@ -374,7 +438,7 @@ async def update_problem(
 async def delete_problem(
     problem_id: str,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("content.delete")),
 ):
     problem = await db.get(Problem, problem_id)
     if not problem:
@@ -403,11 +467,9 @@ async def add_test_case(
     problem_id: str,
     body: TestCaseCreateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    user: User = Depends(require_permission("problems.create")),
 ):
-    problem = await db.get(Problem, problem_id)
-    if not problem:
-        raise HTTPException(404, "Problem not found.")
+    await _problem_to_edit(db, problem_id, user)
 
     tc = TestCase(
         problem_id=problem_id,
@@ -428,11 +490,12 @@ async def update_test_case(
     tc_id: int,
     body: TestCaseCreateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    user: User = Depends(require_permission("problems.create")),
 ):
     tc = await db.get(TestCase, tc_id)
     if not tc:
         raise HTTPException(404, "Test case not found.")
+    await _problem_to_edit(db, tc.problem_id, user)
 
     tc.input = body.input
     tc.expected_output = body.expected_output
@@ -448,11 +511,12 @@ async def update_test_case(
 async def delete_test_case(
     tc_id: int,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    user: User = Depends(require_permission("problems.create")),
 ):
     tc = await db.get(TestCase, tc_id)
     if not tc:
         raise HTTPException(404, "Test case not found.")
+    await _problem_to_edit(db, tc.problem_id, user)
     await db.delete(tc)
     await db.commit()
 
@@ -462,7 +526,7 @@ async def delete_test_case(
 @router.get("/users", response_model=list[UserOut])
 async def list_users(
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_permission("users.manage")),
 ):
     result = await db.execute(select(User).order_by(User.created_at.desc()))
     return result.scalars().all()
@@ -473,13 +537,15 @@ async def update_user_role(
     user_id: int,
     body: UserRoleUpdate,
     db: AsyncSession = Depends(get_db),
-    current_admin: User = Depends(require_admin),
+    current_admin: User = Depends(require_permission("users.manage")),
 ):
     if user_id == current_admin.id:
         raise HTTPException(400, "Cannot change your own role.")
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(404, "User not found.")
+    if body.role != "admin" and await _is_last_active_admin(db, user):
+        raise HTTPException(409, "This is the last active admin, so their admin role can't be removed.")
     user.role = body.role
     await db.commit()
     await db.refresh(user)
@@ -494,9 +560,12 @@ async def list_all_submissions(
     limit: int = 100,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    user: User = Depends(require_permission("problems.create")),
 ):
     q = select(Submission).order_by(Submission.created_at.desc()).limit(limit).offset(offset)
+    if not has_permission(user, "submissions.view_all"):
+        # Authors: submissions to their own problems.
+        q = q.join(Problem, Submission.problem_id == Problem.id).where(Problem.created_by == user.id)
     if problem_id:
         q = q.where(Submission.problem_id == problem_id)
     result = await db.execute(q)
