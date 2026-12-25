@@ -39,6 +39,12 @@ class UserOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class MeOut(UserOut):
+    """The signed-in user, with what their role allows (permissions.py), so the frontend can
+    show only what they may do. The server still checks every request."""
+    permissions: list[str]
+
+
 # ── Problems ──────────────────────────────────────────────────────────────────
 
 class TestCaseOut(BaseModel):
@@ -273,4 +279,4 @@ class AdminProblemDetail(BaseModel):
 
 
 class UserRoleUpdate(BaseModel):
-    role: str = Field(..., pattern="^(user|admin)$")
+    role: str = Field(..., pattern="^(user|author|reviewer|admin)$")  # permissions.ROLES

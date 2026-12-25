@@ -11,6 +11,7 @@ x-common-env: &common-env
   APP_ENV: ${APP_ENV:-development}
   JUDGE_IMAGE: hello-bitcoin-runner
   ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
   GLOBAL_MAX_MEMORY_MB: ${GLOBAL_MAX_MEMORY_MB:-7168}
   # 1024 MB gives rustc enough headroom (typically 400–800 MB needed).
   # Per-problem time/memory limits are enforced separately inside the sandbox.

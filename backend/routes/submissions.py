@@ -18,6 +18,7 @@ from config import RATE_LIMIT_SUBMIT, RATE_LIMIT_SSE_TICKET, SSE_MAX_STREAMS_PER
 from limiter import limiter
 from db import AsyncSessionLocal, get_db
 from models import Problem, Submission, User
+from permissions import can_view_problem, can_view_submissions_for
 from schemas import SubmissionDetailOut, SubmissionOut, SubmitRequest
 from services.judging import judge_submission
 
@@ -135,6 +136,13 @@ async def _release_stream_slot(redis, user_id: int, lease: str) -> None:
         logger.warning("Failed to release SSE lease for user %d", user_id)
 
 
+async def _may_see_submission(db: AsyncSession, user: User, submission: Submission) -> bool:
+    """Your own submissions; others' if you may see submissions to that problem (#30)."""
+    if submission.user_id == user.id:
+        return True
+    return can_view_submissions_for(user, await db.get(Problem, submission.problem_id))
+
+
 # ── Submit ────────────────────────────────────────────────────────────────────
 
 @router.post("", response_model=SubmissionOut, status_code=201)
@@ -146,7 +154,7 @@ async def submit(
     current_user: User = Depends(get_current_user),
 ):
     problem = await db.get(Problem, body.problem_id)
-    if not problem or (not problem.is_published and current_user.role != "admin"):
+    if not problem or not can_view_problem(current_user, problem):
         raise HTTPException(404, "Problem not found.")
 
     submission = Submission(
@@ -202,7 +210,7 @@ async def create_stream_ticket(
     submission = await db.get(Submission, submission_id)
     if not submission:
         raise HTTPException(404, "Submission not found.")
-    if submission.user_id != current_user.id and current_user.role != "admin":
+    if not await _may_see_submission(db, current_user, submission):
         raise HTTPException(403, "Access denied.")
 
     ticket = uuid.uuid4().hex
@@ -242,7 +250,7 @@ async def stream_submission(
     submission = await db.get(Submission, submission_id)
     if not submission:
         raise HTTPException(404, "Submission not found.")
-    if submission.user_id != current_user.id and current_user.role != "admin":
+    if not await _may_see_submission(db, current_user, submission):
         raise HTTPException(403, "Access denied.")
 
     # Cap how many streams one user can hold open at once, so a client can't
@@ -344,6 +352,6 @@ async def get_submission(
     submission = await db.get(Submission, submission_id)
     if not submission:
         raise HTTPException(404, "Submission not found.")
-    if submission.user_id != current_user.id and current_user.role != "admin":
+    if not await _may_see_submission(db, current_user, submission):
         raise HTTPException(403, "Access denied.")
     return submission

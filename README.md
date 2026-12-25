@@ -110,7 +110,7 @@ Run the web server and the background judge worker concurrently:
 ### 7. Access the Site
 * **Web UI & Frontend:** Open your browser to [http://localhost:8001](http://localhost:8001).
 * **Interactive API Docs:** [http://localhost:8001/docs](http://localhost:8001/docs).
-* **Admin Login:** Log in with `admin@example.com` / `admin1234` (created by `seed.py`).
+* **Admin Login:** In development (`APP_ENV=development`, `dev` or `test`), log in with `admin@example.com` / `admin1234` (created by `seed.py`). Otherwise, set `ADMIN_PASSWORD` to a password of at least 15 characters other than `admin1234` before running `seed.py`, and log in with that. If an earlier seed left the admin on `admin1234`, `seed.py` changes it to `ADMIN_PASSWORD`.
 
 ---
 
@@ -138,7 +138,7 @@ To run everything in production-like containerized services (including a Postgre
 
 4. **Access the Site:**
    * **Web UI:** Open your browser to [http://localhost:8001](http://localhost:8001).
-   * **Admin Login:** Log in with `admin@example.com` / `admin1234`.
+   * **Admin Login:** In development (`APP_ENV=development`, `dev` or `test`), log in with `admin@example.com` / `admin1234`. Otherwise, set `ADMIN_PASSWORD` to a password of at least 15 characters other than `admin1234` before running `seed.py`, and log in with that. If an earlier seed left the admin on `admin1234`, `seed.py` changes it to `ADMIN_PASSWORD`.
 
 ---
 
