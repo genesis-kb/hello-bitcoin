@@ -6,9 +6,9 @@ import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { AppShell } from "@/components/AppShell";
 import { CodeEditor } from "@/components/CodeEditor";
 import { CopyIcon } from "@/components/Icons";
-import { fmtDate, isFinished, LANGUAGES, languageLabel, scoreText, timeText, VerdictLabel, type Language } from "@/components/Verdict";
+import { apiDate, fmtDate, isFinished, LANGUAGES, languageLabel, scoreText, timeText, VerdictLabel, type Language } from "@/components/Verdict";
 import { BackLink, Loading, LoadError, useTitle } from "@/components/ui";
-import { API, ApiError, apiPost, getJson } from "@/lib/api";
+import { API, ApiError, apiFetch, CHECK_TIMEOUT_MS, getJson, withDeadline } from "@/lib/api";
 import type { SubmissionOut } from "@/lib/types";
 
 type SubmissionDetail = SubmissionOut & { source: string };
@@ -98,7 +98,7 @@ function SubmissionView({ id }: { id: string | null }) {
     const poll = async () => {
       if (!live) return;
       try {
-        const s = await getJson<SubmissionDetail>(path);
+        const s = await getJson<SubmissionDetail>(path, CHECK_TIMEOUT_MS);
         if (!live) return;
         failures = 0;
         setSub(s);
@@ -116,10 +116,13 @@ function SubmissionView({ id }: { id: string | null }) {
     // Still being judged: follow it live, as before. A single-use ticket keeps the access token out of
     // the stream URL (and so out of server logs). EventSource can't send the token any other way, so
     // without a ticket, or when the stream drops before the verdict, it polls instead.
+    // A ticket request that never answers falls back to polling too.
     const follow = async (sid: number) => {
-      const t = await apiPost(`/submissions/${sid}/stream-ticket`, {});
-      if (!t.ok) throw new Error("No stream ticket");
-      const { ticket } = (await t.json()) as { ticket: string };
+      const ticket = await withDeadline(CHECK_TIMEOUT_MS, async (signal) => {
+        const t = await apiFetch(`/submissions/${sid}/stream-ticket`, { method: "POST", body: "{}", signal });
+        if (!t.ok) throw new Error("No stream ticket");
+        return ((await t.json()) as { ticket: string }).ticket;
+      });
       if (!live) return;
       let ended = false;
       const es = new EventSource(`${API}/submissions/${sid}/stream?ticket=${encodeURIComponent(ticket)}`);
@@ -166,7 +169,7 @@ function SubmissionView({ id }: { id: string | null }) {
   }, [id, router]);
 
   useTitle(
-    !sub || sub === "error" ? null : sub === "not-found" ? "Submission not found" : `Submission #${sub.id}`,
+    !sub || sub === "error" ? null : sub === "not-found" ? "Submission not found or access denied" : `Submission #${sub.id}`,
   );
 
   if (!sub) return <Loading />;
@@ -219,7 +222,7 @@ function SubmissionView({ id }: { id: string | null }) {
             <Fact label="Test cases">{scoreText(sub)}</Fact>
             <Fact label="Time">{timeText(sub)}</Fact>
             <Fact label="Submitted">
-              <time dateTime={sub.created_at}>{fmtDate(sub.created_at, true)}</time>
+              <time dateTime={apiDate(sub.created_at).toISOString()}>{fmtDate(sub.created_at, true)}</time>
             </Fact>
           </dl>
         </aside>

@@ -17,4 +17,7 @@ RUN useradd --no-create-home --shell /bin/false appuser
 USER appuser
 
 EXPOSE 8001
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]
+# --no-proxy-headers: the app reads X-Forwarded-For itself, only from RATE_LIMIT_TRUSTED_PROXIES
+# (limiter.client_ip). By default uvicorn trusts it from 127.0.0.1 and replaces the client address
+# first, which would let a local caller pick its own rate-limit key.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001", "--no-proxy-headers"]

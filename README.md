@@ -98,7 +98,7 @@ Run the web server and the background judge worker concurrently:
   ```bash
   conda activate hello-bitcoin
   cd backend
-  uvicorn main:app --port 8001 --reload
+  uvicorn main:app --port 8001 --reload --no-proxy-headers
   ```
 * **Terminal 2 (ARQ Worker Queue):**
   ```bash

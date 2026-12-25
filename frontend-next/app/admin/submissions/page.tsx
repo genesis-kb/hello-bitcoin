@@ -38,6 +38,9 @@ function AllSubmissions() {
     setDraft({ page: target, text: String(target) });
     window.history.replaceState(null, "", `?page=${target}`);
   };
+  // The page in the URL right now: replaceState updates it at once, before useSearchParams catches up,
+  // so quick clicks on Next each move one page on.
+  const urlPage = () => Math.max(1, parseInt(new URLSearchParams(window.location.search).get("page") ?? "1", 10) || 1);
   const commit = (value: string) => {
     const n = parseInt(value, 10);
     goTo(Number.isNaN(n) || n < 1 ? 1 : n);
@@ -61,7 +64,7 @@ function AllSubmissions() {
       )}
 
       <nav aria-label="Pages" className="flex flex-wrap items-center justify-end gap-3.5 text-[15px]">
-        <button type="button" onClick={() => goTo(page - 1)} disabled={page === 1} className={BUTTON}>
+        <button type="button" onClick={() => goTo(urlPage() - 1)} disabled={page === 1} className={BUTTON}>
           Previous
         </button>
         <label className="flex items-center gap-2 font-bold">
@@ -78,7 +81,7 @@ function AllSubmissions() {
         </label>
         <button
           type="button"
-          onClick={() => goTo(page + 1)}
+          onClick={() => goTo(urlPage() + 1)}
           disabled={!Array.isArray(subs) || subs.length < LIMIT}
           className={BUTTON}
         >

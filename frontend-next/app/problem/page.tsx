@@ -7,9 +7,9 @@ import { AppShell } from "@/components/AppShell";
 import { CodeEditor, type CodeEditorHandle } from "@/components/CodeEditor";
 import { ClockIcon, MemoryIcon, PlayIcon, Spinner } from "@/components/Icons";
 import { Markdown } from "@/components/Markdown";
-import { fmtDate, isFinished, LANGUAGES, languageLabel, VerdictLabel, type Language } from "@/components/Verdict";
+import { apiDate, fmtDate, isFinished, LANGUAGES, languageLabel, scoreText, VerdictLabel, type Language } from "@/components/Verdict";
 import { Loading, LoadError, useTitle } from "@/components/ui";
-import { apiPost, ApiError, Auth, errorDetail, getJson, redirectToLogin } from "@/lib/api";
+import { apiFetch, ApiError, Auth, CHECK_TIMEOUT_MS, errorDetail, getJson, LOAD_TIMEOUT_MS, redirectToLogin, TimedOut, withDeadline } from "@/lib/api";
 import type { SubmissionOut } from "@/lib/types";
 
 type TestCase = { id: number; input: string; expected_output: string };
@@ -39,8 +39,8 @@ function Samples({ cases }: { cases: TestCase[] }) {
     <div className="mt-2 max-w-[64ch]">
       <h3 className="mb-2 mt-[26px] text-[18px] font-extrabold tracking-[-0.01em]">Sample cases</h3>
       {cases.map((tc, i) => (
-        <div key={tc.id} className="mb-4 grid grid-cols-2 gap-x-3 gap-y-1.5">
-          <p className="col-span-2 m-0 text-[15px] font-bold">Sample {i + 1}</p>
+        <div key={tc.id} className="mb-4 grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
+          <p className="m-0 text-[15px] font-bold sm:col-span-2">Sample {i + 1}</p>
           <div className="min-w-0">
             <p className={LABEL}>Input</p>
             <pre className={PRE}>{tc.input}</pre>
@@ -100,10 +100,8 @@ function RecentSubmissions({ subs, problemId }: { subs: SubmissionOut[]; problem
               #{s.id}
             </a>
             <span className="text-grey">{languageLabel(s.language)}</span>
-            <span>
-              {s.cases_passed}/{s.cases_total}
-            </span>
-            <time dateTime={s.created_at} className="ml-auto whitespace-nowrap text-grey">
+            <span>{scoreText(s)}</span>
+            <time dateTime={apiDate(s.created_at).toISOString()} className="ml-auto whitespace-nowrap text-grey">
               {fmtDate(s.created_at)}
             </time>
           </li>
@@ -138,9 +136,15 @@ function ProblemView({ id, onKind }: { id: string | null; onKind: (k: Kind) => v
   // False once the page is gone, so a submission that comes back afterwards doesn't start polling.
   const mounted = useRef(false);
 
-  // Recent submissions are extra: if they fail to load, the list just stays as it was.
+  // Recent submissions are extra: if they fail to load, the list just stays as it was. Only the newest
+  // request's answer is shown, so a slow first load can't replace the list fetched after a submission.
+  const recentRequest = useRef(0);
   const loadRecent = useCallback((pid: string) => {
-    getJson<SubmissionOut[]>(`/submissions/my?problem_id=${encodeURIComponent(pid)}`).then(setRecent, () => {});
+    const n = ++recentRequest.current;
+    getJson<SubmissionOut[]>(`/submissions/my?problem_id=${encodeURIComponent(pid)}`).then(
+      (list) => n === recentRequest.current && setRecent(list),
+      () => {},
+    );
   }, []);
 
   useEffect(() => {
@@ -183,7 +187,8 @@ function ProblemView({ id, onKind }: { id: string | null; onKind: (k: Kind) => v
     (lang: Language) => {
       if (!problem || problem === "not-found" || problem === "error") return "";
       const sc = problem.starter_code ?? {};
-      return sc[lang] ?? (lang === "javascript" ? sc.node : undefined) ?? "";
+      // Older problems keep JavaScript under "node" and Python 3 under "python" (the judge reads either).
+      return sc[lang] ?? (lang === "javascript" ? sc.node : lang === "python3" ? sc.python : undefined) ?? "";
     },
     [problem],
   );
@@ -201,13 +206,20 @@ function ProblemView({ id, onKind }: { id: string | null; onKind: (k: Kind) => v
     setError("");
     setResult(null);
     try {
-      const res = await apiPost("/submissions", { problem_id: problem.id, language, source });
-      if (!res.ok) {
-        setError(await errorDetail(res, "Submission failed"));
+      const answer = await withDeadline(LOAD_TIMEOUT_MS, async (signal) => {
+        const res = await apiFetch("/submissions", {
+          method: "POST",
+          body: JSON.stringify({ problem_id: problem.id, language, source }),
+          signal,
+        });
+        return res.ok ? { sub: (await res.json()) as SubmissionOut } : { error: await errorDetail(res, "Submission failed") };
+      });
+      const sub = answer.sub;
+      if (!sub) {
+        setError(answer.error ?? "Submission failed");
         setJudging(false);
         return;
       }
-      const sub = (await res.json()) as SubmissionOut;
       if (!mounted.current) return;
       const problemId = problem.id;
       // One check at a time: the next is scheduled only after this one has finished.
@@ -215,7 +227,7 @@ function ProblemView({ id, onKind }: { id: string | null; onKind: (k: Kind) => v
       const poll = async () => {
         if (polling.current !== sub.id) return;
         try {
-          const s = await getJson<SubmissionOut>(`/submissions/${sub.id}`);
+          const s = await getJson<SubmissionOut>(`/submissions/${sub.id}`, CHECK_TIMEOUT_MS);
           if (polling.current !== sub.id) return;
           failures = 0;
           if (isFinished(s)) {
@@ -240,7 +252,9 @@ function ProblemView({ id, onKind }: { id: string | null; onKind: (k: Kind) => v
       polling.current = sub.id;
       poll();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Submission failed");
+      // It may have reached the server even so, so check before sending it again.
+      if (e instanceof TimedOut) setError("The server took too long to answer. Check My submissions before submitting again.");
+      else setError(e instanceof Error ? e.message : "Submission failed");
       setJudging(false);
     }
   }

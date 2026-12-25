@@ -2,8 +2,9 @@
 
 // Small building blocks shared by the list and detail pages.
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Auth, getJson } from "@/lib/api";
+import { ApiError, Auth, getJson } from "@/lib/api";
 import type { ProblemListItem, SubmissionOut } from "@/lib/types";
 import { BackIcon, ClockIcon, VerdictIcon } from "./Icons";
 
@@ -78,35 +79,111 @@ export function useTitle(title: string | null) {
   }, [title]);
 }
 
-export type ProblemState = "solved" | "attempted" | "none";
+/** What a detail page has once its request is done: the data, a missing item, or a failed load. */
+export type Loaded<T> = T | "not-found" | "error";
 
 /**
- * The signed-in user's status per problem, from their submissions (same rule as the old pages:
- * an accepted submission wins, otherwise any submission counts as attempted).
- * Returns null for logged-out visitors, and when the request fails, so no status is shown rather
- * than a wrong "Not started". The API returns only the latest 100 submissions, as for the old pages.
+ * Loads the item named by the page's `?slug=` with `load` (a module-level function, so it stays the
+ * same between renders). Returns null while loading, and only the result for the current slug.
+ * A 404 means the item doesn't exist; any other failure (server error, no connection) is an error.
  */
-export function useProblemStates(): Record<string, ProblemState> | null {
-  const [states, setStates] = useState<Record<string, ProblemState> | null>(null);
+export function useSlugLoad<T>(load: (slug: string) => Promise<T>): { slug: string | null; loaded: Loaded<T> | null } {
+  const slug = useSearchParams().get("slug");
+  const [data, setData] = useState<{ slug: string | null; value: Loaded<T> } | null>(null);
   useEffect(() => {
-    if (!Auth.isLoggedIn()) return;
     let live = true;
-    getJson<SubmissionOut[]>("/submissions/my")
-      .then((subs) => {
-        // No prototype, so a problem id like "constructor" can't collide with an Object method.
-        const map: Record<string, ProblemState> = Object.create(null);
-        for (const s of subs) {
-          if (s.verdict === "AC") map[s.problem_id] = "solved";
-          else map[s.problem_id] ??= "attempted";
-        }
-        if (live) setStates(map);
-      })
-      .catch(() => {});
+    (slug ? load(slug) : Promise.resolve<Loaded<T>>("not-found"))
+      .catch((e): Loaded<T> => (e instanceof ApiError && e.status === 404 ? "not-found" : "error"))
+      .then((value) => {
+        if (live) setData({ slug, value });
+      });
     return () => {
       live = false;
     };
-  }, []);
-  return states;
+  }, [slug, load]);
+  return { slug, loaded: data && data.slug === slug ? data.value : null };
+}
+
+/** The body of a detail page whose item is missing or failed to load, e.g. noun "book". */
+export function DetailFallback({ loaded, noun, back }: { loaded: "not-found" | "error"; noun: string; back: { href: string; label: string } }) {
+  return (
+    <div className="flex flex-col gap-6">
+      <BackLink href={back.href}>{back.label}</BackLink>
+      {loaded === "error" ? (
+        <LoadError>Failed to load this {noun}. Reload the page to try again.</LoadError>
+      ) : (
+        <h1 className="m-0 text-[clamp(32px,3.4vw,48px)] font-extrabold tracking-[-0.03em]">
+          {noun[0].toUpperCase() + noun.slice(1)} not found
+        </h1>
+      )}
+    </div>
+  );
+}
+
+export type ProblemState = "solved" | "attempted" | "none";
+/**
+ * "unknown": even the problem's own history came back capped at 100 with nothing accepted, so an older
+ * accepted submission can't be ruled out. No status is shown for it rather than a possibly wrong one.
+ */
+export type ProblemStates = Record<string, ProblemState | "unknown">;
+
+/** The most submissions `/submissions/my` returns, newest first. */
+const SUBMISSIONS_CAP = 100;
+/** How many per-problem lookups run at once. */
+const LOOKUPS_AT_ONCE = 4;
+
+function addStates(map: ProblemStates, subs: SubmissionOut[]) {
+  for (const s of subs) {
+    if (s.verdict === "AC") map[s.problem_id] = "solved";
+    else map[s.problem_id] ??= "attempted";
+  }
+}
+
+/**
+ * The signed-in user's status for each problem in `problemIds`, from their submissions (same rule as
+ * the old pages: an accepted submission wins, otherwise any submission counts as attempted). Pass
+ * null until the problems are known.
+ * Returns null for logged-out visitors, and when the request fails, so no status is shown rather
+ * than a wrong "Not started".
+ * The API returns only the newest 100 submissions. When the user has that many, an older accepted
+ * submission may be missing, so each listed problem not yet marked solved is asked about on its own.
+ * That answer is capped at 100 too; a problem whose own history is that long with nothing accepted
+ * is "unknown" (no status shown) until the API can say whether it was ever solved.
+ */
+export function useProblemStates(problemIds: readonly string[] | null): ProblemStates | null {
+  // Kept with the problem list it was loaded for, so another list never shows these statuses.
+  const [loaded, setLoaded] = useState<{ key: string; map: ProblemStates } | null>(null);
+  // A string, so a new array with the same ids doesn't load everything again.
+  const key = problemIds ? JSON.stringify(problemIds) : null;
+  useEffect(() => {
+    if (key === null || !Auth.isLoggedIn()) return;
+    const ids: string[] = JSON.parse(key);
+    let live = true;
+    (async () => {
+      const subs = await getJson<SubmissionOut[]>("/submissions/my");
+      // No prototype, so a problem id like "constructor" can't collide with an Object method.
+      const map: ProblemStates = Object.create(null);
+      addStates(map, subs);
+      if (subs.length >= SUBMISSIONS_CAP) {
+        const unsure = ids.filter((id) => map[id] !== "solved");
+        // A few at a time, so a long list doesn't send every request at once.
+        const next = async (): Promise<void> => {
+          const id = unsure.shift();
+          if (id === undefined || !live) return;
+          const own = await getJson<SubmissionOut[]>(`/submissions/my?problem_id=${encodeURIComponent(id)}`);
+          addStates(map, own);
+          if (own.length >= SUBMISSIONS_CAP && map[id] !== "solved") map[id] = "unknown";
+          return next();
+        };
+        await Promise.all(Array.from({ length: LOOKUPS_AT_ONCE }, next));
+      }
+      if (live) setLoaded({ key, map });
+    })().catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return loaded && loaded.key === key ? loaded.map : null;
 }
 
 function StateLabel({ state }: { state: ProblemState }) {
@@ -170,12 +247,16 @@ export function ProblemList({
   states,
 }: {
   problems: ProblemListItem[];
-  states: Record<string, ProblemState> | null;
+  states: ProblemStates | null;
 }) {
+  const stateOf = (id: string) => {
+    const s = states?.[id];
+    return !states || s === "unknown" ? undefined : (s ?? "none");
+  };
   return (
     <ul className="m-0 list-none p-0">
       {problems.map((p) => (
-        <ProblemRow key={p.id} problem={p} state={states ? (states[p.id] ?? "none") : undefined} />
+        <ProblemRow key={p.id} problem={p} state={stateOf(p.id)} />
       ))}
     </ul>
   );

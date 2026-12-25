@@ -1,63 +1,30 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useMemo } from "react";
 import { AppShell } from "@/components/AppShell";
 import { ConferenceBadge } from "@/components/Covers";
-import { BackLink, EmptyMessage, Loading, LoadError, ProblemList, useProblemStates, useTitle } from "@/components/ui";
-import { ApiError, getJson } from "@/lib/api";
+import { BackLink, DetailFallback, EmptyMessage, Loading, ProblemList, useProblemStates, useSlugLoad, useTitle } from "@/components/ui";
+import { getJson } from "@/lib/api";
 import type { ConferenceDetail, ProblemListItem } from "@/lib/types";
 
-type Loaded = { conf: ConferenceDetail; problems: ProblemListItem[] } | "not-found" | "error";
+// The problems come from their own endpoint, which the server filters by the signed-in user's role
+// (unpublished problems only for admins). The conference response's own `problems` list isn't
+// filtered, so it isn't used.
+async function loadConference(slug: string) {
+  const path = `/conferences/${encodeURIComponent(slug)}`;
+  const [conf, problems] = await Promise.all([getJson<ConferenceDetail>(path), getJson<ProblemListItem[]>(`${path}/problems`)]);
+  return { conf, problems };
+}
 
 function ConferenceView() {
-  const slug = useSearchParams().get("slug");
-  const [data, setData] = useState<{ slug: string | null; value: Loaded } | null>(null);
-  const states = useProblemStates();
-
-  useEffect(() => {
-    let live = true;
-    (async (): Promise<Loaded> => {
-      if (!slug) return "not-found";
-      const path = `/conferences/${encodeURIComponent(slug)}`;
-      // The problems come from their own endpoint, which leaves out unpublished problems; the
-      // conference response's own `problems` list doesn't, so it isn't used.
-      const [conf, problems] = await Promise.all([
-        getJson<ConferenceDetail>(path),
-        getJson<ProblemListItem[]>(`${path}/problems`),
-      ]);
-      return { conf, problems };
-    })()
-      // 404 is a missing conference; anything else (server error, no connection) is a failed load.
-      .catch((e): Loaded => (e instanceof ApiError && e.status === 404 ? "not-found" : "error"))
-      .then((value) => {
-        if (!live) return;
-        setData({ slug, value });
-      });
-    return () => {
-      live = false;
-    };
-  }, [slug]);
-
-  const loaded = data && data.slug === slug ? data.value : null;
+  const { loaded } = useSlugLoad(loadConference);
+  const ok = loaded && loaded !== "not-found" && loaded !== "error" ? loaded : null;
+  const states = useProblemStates(useMemo(() => (ok ? ok.problems.map((p) => p.id) : null), [ok]));
   useTitle(!loaded || loaded === "error" ? null : loaded === "not-found" ? "Conference not found" : loaded.conf.name);
 
   if (!loaded) return <Loading />;
-  if (loaded === "error") {
-    return (
-      <div className="flex flex-col gap-6">
-        <BackLink href="/conferences/">Back to conferences</BackLink>
-        <LoadError>Failed to load this conference. Reload the page to try again.</LoadError>
-      </div>
-    );
-  }
-  if (loaded === "not-found") {
-    return (
-      <div className="flex flex-col gap-6">
-        <BackLink href="/conferences/">Back to conferences</BackLink>
-        <h1 className="m-0 text-[clamp(32px,3.4vw,48px)] font-extrabold tracking-[-0.03em]">Conference not found</h1>
-      </div>
-    );
+  if (loaded === "error" || loaded === "not-found") {
+    return <DetailFallback loaded={loaded} noun="conference" back={{ href: "/conferences/", label: "Back to conferences" }} />;
   }
 
   const { conf, problems } = loaded;
