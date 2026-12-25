@@ -122,8 +122,9 @@ python scripts/seed.py
 ### 4. Start Services
 Run two separate processes:
 
-**Terminal 1 (Web API & Frontend):**
+**Terminal 1 (Web API & Frontend):** build the frontend first (Node.js 20.9+); FastAPI serves `frontend-next/out/` at `/`.
 ```bash
+cd frontend-next && npm ci && npm run build && cd ..
 conda activate hello-bitcoin
 cd backend
 uvicorn main:app --port 8001 --reload --no-proxy-headers

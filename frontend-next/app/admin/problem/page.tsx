@@ -410,6 +410,7 @@ function ProblemEditor() {
   const [tab, setTab] = useState<Tab>("general");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState<"book" | "chapter" | "conference" | null>(null);
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ general: null, code: null, tests: null });
@@ -528,6 +529,7 @@ function ProblemEditor() {
   useEffect(
     () => () => {
       loadNumber.current++;
+      clearTimeout(savedTimer.current);
     },
     [],
   );
@@ -690,9 +692,13 @@ function ProblemEditor() {
       // The server's current test cases, as the old page did, except ones the Test cases tab added,
       // saved or deleted while this save was out: for those the tab's version is newer.
       setTests((cur) => mergeTests(cur, p.test_cases, (id) => (testChangedAt.current.get(id) ?? 0) > testStepAtStart));
-      setBaseline(snapshotOf(sent.form, p.starter_code, p.wrapper_code, sent.checker));
+      // The title is saved trimmed: show it that way, unless it was edited while the save was out.
+      setForm((cur) => (cur.title === sent.form.title ? { ...cur, title: p.title } : cur));
+      setBaseline(snapshotOf({ ...sent.form, title: p.title }, p.starter_code, p.wrapper_code, sent.checker));
       setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
+      // A newer save restarts the three seconds, so an older one's timer can't hide its "Saved.".
+      clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => setSaved(false), 3000);
       document.title = `Edit ${p.id} · Hello Bitcoin`;
       if (urlId !== p.id) backGuard.replaceUrl(`?id=${encodeURIComponent(p.id)}`);
     } catch (e) {

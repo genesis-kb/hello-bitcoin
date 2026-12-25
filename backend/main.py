@@ -1,6 +1,7 @@
 """FastAPI application entry point."""
 
 import logging
+import os
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,7 +9,6 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -20,6 +20,7 @@ from config import ALLOWED_ORIGINS, JUDGE_IMAGE, REDIS_URL, RATE_LIMIT_AUTH, RAT
 from db import get_db, init_db
 from limiter import limiter
 from routes import auth, problems, submissions, books, conferences, admin as admin_router
+from frontend import mount_frontend
 
 logging.basicConfig(
     level=logging.INFO,
@@ -27,7 +28,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-FRONTEND_DIR = Path(__file__).parent.parent / "frontend"
+# The Next.js build (cd frontend-next && npm run build). The Docker image sets FRONTEND_DIR.
+FRONTEND_DIR = Path(os.getenv("FRONTEND_DIR") or Path(__file__).parent.parent / "frontend-next" / "out")
 
 
 def _redact_url(url: str) -> str:
@@ -121,9 +123,6 @@ app.include_router(books.router, prefix="/api")
 app.include_router(conferences.router, prefix="/api")
 app.include_router(admin_router.router, prefix="/api")
 
-# ── Frontend (served as static files) ────────────────────────────────────────
-if FRONTEND_DIR.exists():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
-    logger.info("Serving frontend from %s", FRONTEND_DIR)
-else:
-    logger.warning("Frontend directory not found at %s — API-only mode.", FRONTEND_DIR)
+# ── Frontend (the Next.js build, served as static files) ─────────────────────
+# After the API routes, so /api/… is matched first.
+mount_frontend(app, FRONTEND_DIR)

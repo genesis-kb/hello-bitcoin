@@ -76,6 +76,7 @@ function newerTokenForSameUser(failed: string | null): string | null {
 }
 
 const SIGNED_IN_ELSEWHERE = "You signed in again in another tab. Reload the page.";
+const RENEWAL_TOO_SLOW = "Renewing your session took too long. Try again.";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -114,27 +115,41 @@ function refreshAccessToken(failed: string | null): Promise<string | null> {
     // A missing access token is fine: the refresh token can still renew the session.
     const refreshToken = Auth.getRefresh();
     if (!refreshToken) return null;
-    const res = await fetch(`${API}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
-    // If the stored session changed while the request was out, it wins: never overwrite it.
-    if (Auth.getRefresh() !== refreshToken) return afterSessionChange(failed);
-    if (res.status === 401) {
-      // A tab that doesn't take the lock can win the race for the single-use token, and store its new
-      // one a moment after this 401 arrives: a browser without Web Locks, or a page of the old
-      // frontend, which shares these tokens during the move. Wait briefly for it before giving up.
-      for (let i = 0; i < 5; i++) {
-        await sleep(200);
-        if (Auth.getRefresh() !== refreshToken) return afterSessionChange(failed);
+    // Its own time limit, whatever the deadline of the request that started it: every request (and,
+    // through the lock, every tab) waits on this one renewal, so a server that never answers mustn't
+    // hold it forever. A deadline that runs out on one request leaves the renewal running for the others.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), RENEWAL_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${API}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        signal: ctrl.signal,
+      });
+      // If the stored session changed while the request was out, it wins: never overwrite it.
+      if (Auth.getRefresh() !== refreshToken) return afterSessionChange(failed);
+      if (res.status === 401) {
+        // A tab that doesn't take the lock can win the race for the single-use token, and store its new
+        // one a moment after this 401 arrives: a browser without Web Locks, or a page of the old
+        // frontend, which shares these tokens during the move. Wait briefly for it before giving up.
+        for (let i = 0; i < 5; i++) {
+          await sleep(200);
+          if (Auth.getRefresh() !== refreshToken) return afterSessionChange(failed);
+        }
+        return null;
       }
-      return null;
+      if (!res.ok) throw new Error("Couldn't renew your session. Try again.");
+      const data = (await res.json()) as TokenResponse;
+      Auth.set(data.access_token, data.refresh_token);
+      return data.access_token;
+    } catch (e) {
+      // Too slow is an error, not a logout: the session may still be fine.
+      if (ctrl.signal.aborted && e instanceof Error && e.name === "AbortError") throw new Error(RENEWAL_TOO_SLOW);
+      throw e;
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) throw new Error("Couldn't renew your session. Try again.");
-    const data = (await res.json()) as TokenResponse;
-    Auth.set(data.access_token, data.refresh_token);
-    return data.access_token;
   }).finally(() => {
     refreshing = null;
   });
@@ -277,6 +292,9 @@ export const LOAD_TIMEOUT_MS = 20_000;
  * up only after several failed checks in a row, and the person is waiting on the verdict meanwhile.
  */
 export const CHECK_TIMEOUT_MS = 5_000;
+
+/** How long renewing the session may take (see refreshAccessToken). */
+export const RENEWAL_TIMEOUT_MS = 15_000;
 
 /**
  * The signed-in user, or null when signed out. With `fresh`, asks the server instead of using the copy

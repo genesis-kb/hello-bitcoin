@@ -7,7 +7,7 @@
 // which is exactly what a second tab sharing localStorage does.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { apiFetch, apiSend, Auth, errorDetail, getJson, postWithoutSession, safeNext, SessionExpired, TimedOut } from "../lib/api.ts";
+import { apiFetch, apiSend, Auth, errorDetail, getJson, postWithoutSession, RENEWAL_TIMEOUT_MS, safeNext, SessionExpired, TimedOut } from "../lib/api.ts";
 
 // ── Fakes ────────────────────────────────────────────────────────────────────
 
@@ -348,11 +348,45 @@ test("getJson's time limit also covers a token renewal that never answers", asyn
     return json(401, {});
   };
   const started = Date.now();
-  await assert.rejects(getJson("/submissions/1", 50));
+  await assert.rejects(getJson("/submissions/1", 50), TimedOut);
+  assert.equal(refreshCalls, 1, "it was waiting on the renewal");
   assert.ok(Date.now() - started < 1000, "gave up on time");
   // Let the renewal finish, so later tests don't wait on it.
   finishRenewal(json(200, { access_token: A2, refresh_token: "R2", token_type: "bearer" }));
   await sleep(20);
+});
+
+test("a renewal that never answers is given up after its own time limit, and the next 401 renews again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  signIn(A1, "R1");
+  let renewalAborted = false;
+  let renewalHangs = true;
+  handler = (path, auth, init) => {
+    if (path !== "/api/auth/refresh") return json(auth === A2 ? 200 : 401, {});
+    if (!renewalHangs) return json(200, { access_token: A2, refresh_token: "R2", token_type: "bearer" });
+    return new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        renewalAborted = true;
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      });
+    });
+  };
+  // No deadline of its own: only the renewal's time limit ends this request.
+  const first = apiFetch("/a");
+  first.catch(() => {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(refreshCalls, 1);
+  t.mock.timers.tick(RENEWAL_TIMEOUT_MS);
+  await assert.rejects(first, /took too long/);
+  assert.ok(renewalAborted, "the renewal request is cancelled");
+  assert.equal(store.get("refresh_token"), "R1", "too slow isn't a logout");
+  assert.equal(location.href, "");
+  // The next 401 doesn't join the dead renewal: it starts a new one.
+  renewalHangs = false;
+  const second = await apiFetch("/b");
+  assert.equal(second.status, 200);
+  assert.equal(refreshCalls, 2);
+  assert.equal(store.get("refresh_token"), "R2");
 });
 
 test("apiSend gives up on a save that never answers, and cancels it", async () => {

@@ -10,9 +10,16 @@ import type { SubmissionOut } from "@/lib/types";
 
 const LIMIT = 50;
 
+/** A page number from the URL or the page box: a whole number from 1 up, else page 1. */
+function pageNumber(text: string | null): number {
+  const n = parseInt(text ?? "", 10);
+  // Not just NaN: hundreds of digits parse to Infinity, and huge numbers would go out as "5e+21".
+  return Number.isSafeInteger(n) && n >= 1 ? n : 1;
+}
+
 function AllSubmissions() {
   // The page number lives in the URL (?page=2), as before, so a page can be linked to.
-  const page = Math.max(1, parseInt(useSearchParams().get("page") ?? "1", 10) || 1);
+  const page = pageNumber(useSearchParams().get("page"));
   const [loaded, setLoaded] = useState<{ page: number; subs: SubmissionOut[] | "error" } | null>(null);
 
   useEffect(() => {
@@ -40,11 +47,8 @@ function AllSubmissions() {
   };
   // The page in the URL right now: replaceState updates it at once, before useSearchParams catches up,
   // so quick clicks on Next each move one page on.
-  const urlPage = () => Math.max(1, parseInt(new URLSearchParams(window.location.search).get("page") ?? "1", 10) || 1);
-  const commit = (value: string) => {
-    const n = parseInt(value, 10);
-    goTo(Number.isNaN(n) || n < 1 ? 1 : n);
-  };
+  const urlPage = () => pageNumber(new URLSearchParams(window.location.search).get("page"));
+  const commit = (value: string) => goTo(pageNumber(value));
 
   const subs = loaded?.page === page ? loaded.subs : null;
 
