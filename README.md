@@ -58,6 +58,8 @@ The **Users** page allows you to view all registered users and promote/demote th
 To run the platform locally, follow these steps:
 
 ### 1. Install Dependencies
+The frontend (`frontend-next/`, Next.js) needs Node.js 20.9 or newer.
+
 It's recommended to use Conda or a Python virtual environment:
 ```bash
 conda create -n hello-bitcoin python=3.10 -y
@@ -94,11 +96,12 @@ python scripts/seed.py
 ### 6. Start Services
 Run the web server and the background judge worker concurrently:
 
-* **Terminal 1 (Web API Server & Frontend):**
+* **Terminal 1 (Web API Server & Frontend):** build the frontend once (and again after changing it); the server serves the build at `/`.
   ```bash
+  cd frontend-next && npm ci && npm run build && cd ..
   conda activate hello-bitcoin
   cd backend
-  uvicorn main:app --port 8001 --reload
+  uvicorn main:app --port 8001 --reload --no-proxy-headers
   ```
 * **Terminal 2 (ARQ Worker Queue):**
   ```bash
@@ -106,6 +109,7 @@ Run the web server and the background judge worker concurrently:
   cd backend
   arq worker.WorkerSettings
   ```
+* **Working on the frontend:** `cd frontend-next && npm run dev` serves it at [http://localhost:3000](http://localhost:3000) with live reload and forwards `/api` to the server on port 8001.
 
 ### 7. Access the Site
 * **Web UI & Frontend:** Open your browser to [http://localhost:8001](http://localhost:8001).

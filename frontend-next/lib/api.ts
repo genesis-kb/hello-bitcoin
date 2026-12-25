@@ -41,6 +41,10 @@ export const Auth = {
   setUser(u: User) {
     localStorage.setItem("current_user", JSON.stringify(u));
   },
+  /** Drops the saved profile, e.g. on signing in, so a previous user's name and role never show. */
+  forgetUser() {
+    localStorage.removeItem("current_user");
+  },
 };
 
 // One refresh at a time. Refresh tokens are single-use, so requests that get a 401 together share one
@@ -72,6 +76,7 @@ function newerTokenForSameUser(failed: string | null): string | null {
 }
 
 const SIGNED_IN_ELSEWHERE = "You signed in again in another tab. Reload the page.";
+const RENEWAL_TOO_SLOW = "Renewing your session took too long. Try again.";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -110,26 +115,41 @@ function refreshAccessToken(failed: string | null): Promise<string | null> {
     // A missing access token is fine: the refresh token can still renew the session.
     const refreshToken = Auth.getRefresh();
     if (!refreshToken) return null;
-    const res = await fetch(`${API}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
-    // If the stored session changed while the request was out, it wins: never overwrite it.
-    if (Auth.getRefresh() !== refreshToken) return afterSessionChange(failed);
-    if (res.status === 401) {
-      // Without Web Locks another tab can win the race for the single-use token, and store its new
-      // one a moment after this 401 arrives: wait briefly for it before giving up.
-      for (let i = 0; i < 5 && !navigator.locks; i++) {
-        await sleep(200);
-        if (Auth.getRefresh() !== refreshToken) return afterSessionChange(failed);
+    // Its own time limit, whatever the deadline of the request that started it: every request (and,
+    // through the lock, every tab) waits on this one renewal, so a server that never answers mustn't
+    // hold it forever. A deadline that runs out on one request leaves the renewal running for the others.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), RENEWAL_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${API}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        signal: ctrl.signal,
+      });
+      // If the stored session changed while the request was out, it wins: never overwrite it.
+      if (Auth.getRefresh() !== refreshToken) return afterSessionChange(failed);
+      if (res.status === 401) {
+        // A tab that doesn't take the lock can win the race for the single-use token, and store its new
+        // one a moment after this 401 arrives: a browser without Web Locks, or a page of the old
+        // frontend, which shares these tokens during the move. Wait briefly for it before giving up.
+        for (let i = 0; i < 5; i++) {
+          await sleep(200);
+          if (Auth.getRefresh() !== refreshToken) return afterSessionChange(failed);
+        }
+        return null;
       }
-      return null;
+      if (!res.ok) throw new Error("Couldn't renew your session. Try again.");
+      const data = (await res.json()) as TokenResponse;
+      Auth.set(data.access_token, data.refresh_token);
+      return data.access_token;
+    } catch (e) {
+      // Too slow is an error, not a logout: the session may still be fine.
+      if (ctrl.signal.aborted && e instanceof Error && e.name === "AbortError") throw new Error(RENEWAL_TOO_SLOW);
+      throw e;
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) throw new Error("Couldn't renew your session. Try again.");
-    const data = (await res.json()) as TokenResponse;
-    Auth.set(data.access_token, data.refresh_token);
-    return data.access_token;
   }).finally(() => {
     refreshing = null;
   });
@@ -158,6 +178,36 @@ export async function apiFetch(path: string, opts: RequestInit = {}): Promise<Re
   }
   return res;
 }
+
+/**
+ * POST without the stored session, for signing in and registering. A 401 there means wrong details,
+ * not an expired session: nothing is renewed or cleared, and the signed-in account's token isn't sent.
+ */
+export const postWithoutSession = (path: string, body: unknown) =>
+  withDeadline(LOAD_TIMEOUT_MS, async (signal) => {
+    const res = await fetch(API + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    // The body is read within the deadline too; the caller gets a copy that is already in memory.
+    const text = await res.text();
+    return new Response(text === "" ? null : text, { status: res.status, statusText: res.statusText, headers: res.headers });
+  });
+
+/**
+ * A save, create or delete from a page (apiFetch with `method`), with a deadline over the request,
+ * any token renewal and reading the body, so a server that never answers can't leave the page waiting
+ * with its controls locked. The caller gets a copy of the response that is already in memory. On
+ * TimedOut the change may still have been made.
+ */
+export const apiSend = (method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, timeoutMs = LOAD_TIMEOUT_MS) =>
+  withDeadline(timeoutMs, async (signal) => {
+    const res = await apiFetch(path, { method, body: body === undefined ? undefined : JSON.stringify(body), signal });
+    const text = await res.text();
+    return new Response(text === "" ? null : text, { status: res.status, statusText: res.statusText, headers: res.headers });
+  });
 
 export const apiGet = (path: string) => apiFetch(path);
 export const apiPost = (path: string, body: unknown) =>
@@ -190,11 +240,61 @@ export class ApiError extends Error {
 }
 
 /** GET a JSON response. Throws ApiError for an error status, or a plain Error if the server can't be reached. */
-export async function getJson<T>(path: string): Promise<T> {
-  const res = await apiGet(path);
-  if (!res.ok) throw new ApiError(res.status, await errorDetail(res));
-  return (await res.json()) as T;
+/**
+ * GET JSON; throws ApiError for an error status. With `timeoutMs`, the request (body included) is
+ * cancelled and throws once that time is up, so a check that never answers can't stall a polling loop.
+ */
+export function getJson<T>(path: string, timeoutMs = LOAD_TIMEOUT_MS): Promise<T> {
+  return withDeadline(timeoutMs, async (signal) => {
+    const res = await apiFetch(path, { signal });
+    if (!res.ok) throw new ApiError(res.status, await errorDetail(res));
+    return (await res.json()) as T;
+  });
 }
+
+/**
+ * Runs a request that must finish within `ms`, reading the body and any token renewal included. Past
+ * that the promise rejects (and the request is aborted), so a server that never answers ends in an
+ * error instead of waiting forever. A renewal under way carries on for the other requests sharing it.
+ */
+export function withDeadline<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctrl = new AbortController();
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ctrl.abort();
+      reject(new TimedOut());
+    }, ms);
+    run(ctrl.signal).then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** A request that didn't finish within its deadline (see withDeadline). */
+export class TimedOut extends Error {
+  constructor() {
+    super("The server took too long to answer.");
+  }
+}
+
+/** How long loading a page's data may take before the page shows its load error. */
+export const LOAD_TIMEOUT_MS = 20_000;
+
+/**
+ * How long one status check may take before it counts as a failed check. Short, because a page gives
+ * up only after several failed checks in a row, and the person is waiting on the verdict meanwhile.
+ */
+export const CHECK_TIMEOUT_MS = 5_000;
+
+/** How long renewing the session may take (see refreshAccessToken). */
+export const RENEWAL_TIMEOUT_MS = 15_000;
 
 /**
  * The signed-in user, or null when signed out. With `fresh`, asks the server instead of using the copy

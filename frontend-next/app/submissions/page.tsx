@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { fmtDay, fmtTime, isFinished, languageLabel, scoreText, timeText, VerdictLabel } from "@/components/Verdict";
+import { apiDate, fmtDay, fmtTime, isFinished, languageLabel, scoreText, timeText, VerdictLabel } from "@/components/Verdict";
 import { BUTTON, EmptyMessage, Loading, LoadError, NUM, TD, TH } from "@/components/ui";
-import { getJson } from "@/lib/api";
+import { CHECK_TIMEOUT_MS, getJson } from "@/lib/api";
 import type { SubmissionOut } from "@/lib/types";
 
 /** While something is still being judged, look again this often (the old page reloaded every 3 s). */
@@ -63,7 +63,7 @@ function SubmissionsTable({ subs }: { subs: SubmissionOut[] }) {
                 <td className={`${TD} ${NUM}`}>{scoreText(s)}</td>
                 <td className={`${TD} ${NUM}`}>{timeText(s)}</td>
                 <td className={`${TD} whitespace-nowrap text-right`}>
-                  <time dateTime={s.created_at}>{fmtTime(s.created_at)}</time>
+                  <time dateTime={apiDate(s.created_at).toISOString()}>{fmtTime(s.created_at)}</time>
                 </td>
               </tr>
             ))}
@@ -87,7 +87,7 @@ function SubmissionsView() {
     const path = "/submissions/my" + (problem ? `?problem_id=${encodeURIComponent(problem)}` : "");
     const load = async () => {
       try {
-        const list = await getJson<SubmissionOut[]>(path);
+        const list = await getJson<SubmissionOut[]>(path, CHECK_TIMEOUT_MS);
         if (!live) return;
         loaded = true;
         setData({ problem, subs: list });

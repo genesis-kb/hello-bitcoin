@@ -7,7 +7,7 @@
 // which is exactly what a second tab sharing localStorage does.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { apiFetch, errorDetail, safeNext, SessionExpired } from "../lib/api.ts";
+import { apiFetch, apiSend, Auth, errorDetail, getJson, postWithoutSession, RENEWAL_TIMEOUT_MS, safeNext, SessionExpired, TimedOut } from "../lib/api.ts";
 
 // ── Fakes ────────────────────────────────────────────────────────────────────
 
@@ -232,6 +232,52 @@ test("without Web Locks, a tab that loses the renewal race uses the winner's tok
   assert.equal(location.href, "", "must not be sent to login");
 });
 
+test("with Web Locks, a page of the old frontend (no lock) that wins the renewal race: its token is used", async () => {
+  // withLocks(true) is the default: this tab takes the lock, the old page doesn't.
+  signIn(A1, "R1");
+  handler = (path, auth) => {
+    if (path === "/api/auth/refresh") {
+      setTimeout(() => signIn(A3, "R3"), 100);
+      return json(401, {});
+    }
+    return auth === A3 ? json(200, []) : json(401, {});
+  };
+  assert.equal((await apiFetch("/books")).status, 200);
+  assert.equal(location.href, "", "must not be sent to login");
+  assert.equal(store.get("refresh_token"), "R3");
+});
+
+// ── Signing in ───────────────────────────────────────────────────────────────
+
+test("a wrong password while another account is signed in: no renewal, no token sent, session kept", async () => {
+  signIn(A1, "R1");
+  let sentAuth: string | null = "unset";
+  handler = (path, auth) => {
+    if (path === "/api/auth/login") {
+      sentAuth = auth;
+      return json(401, { detail: "Invalid credentials." });
+    }
+    return json(500, {});
+  };
+  const res = await postWithoutSession("/auth/login", { email: "b@example.com", password: "wrong" });
+  assert.equal(res.status, 401);
+  assert.equal(await errorDetail(res), "Invalid credentials.");
+  assert.equal(sentAuth, null, "the signed-in account's token isn't sent");
+  assert.equal(refreshCalls, 0);
+  assert.equal(store.get("access_token"), A1, "still signed in");
+  assert.equal(store.get("refresh_token"), "R1");
+  assert.equal(location.href, "");
+});
+
+test("forgetUser drops only the saved profile", () => {
+  signIn(A1, "R1");
+  Auth.setUser({ id: 5, username: "a", email: "a@example.com", role: "admin" } as never);
+  Auth.forgetUser();
+  assert.equal(Auth.getUser(), null);
+  assert.equal(store.get("access_token"), A1);
+  assert.equal(store.get("refresh_token"), "R1");
+});
+
 // ── Two real tabs ────────────────────────────────────────────────────────────
 // Each tab is its own copy of lib/api.ts (its own in-memory state), sharing only localStorage and
 // navigator.locks, as two browser tabs do. The server spends each refresh token once.
@@ -276,6 +322,118 @@ test("two tabs renewing at once without Web Locks: the losing tab uses the winne
 });
 
 // ── Smaller helpers ──────────────────────────────────────────────────────────
+
+test("getJson with a time limit gives up on a request that never answers", async () => {
+  signIn(A1, "R1");
+  let aborted = false;
+  handler = (_path, _auth, init) =>
+    new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        aborted = true;
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      });
+    });
+  const started = Date.now();
+  await assert.rejects(getJson("/submissions/1", 50));
+  assert.ok(aborted, "the request is cancelled");
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(store.get("refresh_token"), "R1", "a timeout isn't a logout");
+});
+
+test("getJson's time limit also covers a token renewal that never answers", async () => {
+  signIn(A1, "R1");
+  let finishRenewal: (r: Response) => void = () => {};
+  handler = (path) => {
+    if (path === "/api/auth/refresh") return new Promise<Response>((resolve) => (finishRenewal = resolve));
+    return json(401, {});
+  };
+  const started = Date.now();
+  await assert.rejects(getJson("/submissions/1", 50), TimedOut);
+  assert.equal(refreshCalls, 1, "it was waiting on the renewal");
+  assert.ok(Date.now() - started < 1000, "gave up on time");
+  // Let the renewal finish, so later tests don't wait on it.
+  finishRenewal(json(200, { access_token: A2, refresh_token: "R2", token_type: "bearer" }));
+  await sleep(20);
+});
+
+test("a renewal that never answers is given up after its own time limit, and the next 401 renews again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  signIn(A1, "R1");
+  let renewalAborted = false;
+  let renewalHangs = true;
+  handler = (path, auth, init) => {
+    if (path !== "/api/auth/refresh") return json(auth === A2 ? 200 : 401, {});
+    if (!renewalHangs) return json(200, { access_token: A2, refresh_token: "R2", token_type: "bearer" });
+    return new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        renewalAborted = true;
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      });
+    });
+  };
+  // No deadline of its own: only the renewal's time limit ends this request.
+  const first = apiFetch("/a");
+  first.catch(() => {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(refreshCalls, 1);
+  t.mock.timers.tick(RENEWAL_TIMEOUT_MS);
+  await assert.rejects(first, /took too long/);
+  assert.ok(renewalAborted, "the renewal request is cancelled");
+  assert.equal(store.get("refresh_token"), "R1", "too slow isn't a logout");
+  assert.equal(location.href, "");
+  // The next 401 doesn't join the dead renewal: it starts a new one.
+  renewalHangs = false;
+  const second = await apiFetch("/b");
+  assert.equal(second.status, 200);
+  assert.equal(refreshCalls, 2);
+  assert.equal(store.get("refresh_token"), "R2");
+});
+
+test("apiSend gives up on a save that never answers, and cancels it", async () => {
+  signIn(A1, "R1");
+  let aborted = false;
+  let method = "";
+  handler = (_path, _auth, init) => {
+    method = init.method ?? "";
+    return new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        aborted = true;
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      });
+    });
+  };
+  const started = Date.now();
+  await assert.rejects(apiSend("PUT", "/admin/testcases/1", { input: "" }, 50), TimedOut);
+  assert.equal(method, "PUT");
+  assert.ok(aborted, "the request is cancelled");
+  assert.ok(Date.now() - started < 1000);
+});
+
+test("apiSend's response can still be read, an empty one too", async () => {
+  signIn(A1, "R1");
+  let sent: unknown = null;
+  handler = (_path, _auth, init) => {
+    sent = init.body;
+    return json(422, { detail: "Bad input." });
+  };
+  const res = await apiSend("POST", "/admin/books", { title: "x" });
+  assert.equal(sent, JSON.stringify({ title: "x" }));
+  assert.equal(res.status, 422);
+  assert.equal(await errorDetail(res), "Bad input.");
+  handler = (_path, _auth, init) => {
+    sent = init.body;
+    return new Response(null, { status: 204 });
+  };
+  const gone = await apiSend("DELETE", "/admin/testcases/1");
+  assert.equal(sent, undefined, "no body for a delete");
+  assert.equal(gone.status, 204);
+});
+
+test("getJson with its default time limit still returns the data", async () => {
+  signIn(A1, "R1");
+  handler = () => json(200, { id: 1 });
+  assert.deepEqual(await getJson("/submissions/1"), { id: 1 });
+});
 
 test("a caller's Content-Type is kept", async () => {
   signIn(A1, "R1");

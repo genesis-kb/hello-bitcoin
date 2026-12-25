@@ -61,9 +61,10 @@ services:
 
   # ── FastAPI web server ─────────────────────────────────────────────────────
   api:
+    # Built from the repository root: the image also builds and serves frontend-next/.
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     image: hello-bitcoin-api
     ports:
       - "${API_PORT:-8001}:8001"
@@ -76,12 +77,10 @@ services:
         condition: service_healthy
       judge-builder:
         condition: service_completed_successfully
-    volumes:
-      - ./frontend:/frontend
     command: >
       sh -c "
         python -m alembic upgrade head &&
-        uvicorn main:app --host 0.0.0.0 --port 8001
+        uvicorn main:app --host 0.0.0.0 --port 8001 --no-proxy-headers
       "
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
@@ -93,8 +92,8 @@ services:
   worker:
     user: root
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     image: hello-bitcoin-api
     environment:
       <<: *common-env

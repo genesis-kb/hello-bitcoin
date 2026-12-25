@@ -1,75 +1,43 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { BookCover } from "@/components/Covers";
-import { BackLink, Chip, EmptyMessage, Loading, LoadError, ProblemList, useProblemStates, useTitle } from "@/components/ui";
-import { ApiError, getJson } from "@/lib/api";
+import { BackLink, Chip, DetailFallback, EmptyMessage, Loading, ProblemList, useProblemStates, useSlugLoad, useTitle } from "@/components/ui";
+import { getJson } from "@/lib/api";
 import type { BookDetail, ProblemListItem } from "@/lib/types";
 
-type Loaded = { book: BookDetail; problems: ProblemListItem[] } | "not-found" | "error";
+async function loadBook(slug: string) {
+  const path = `/books/${encodeURIComponent(slug)}`;
+  const [book, problems] = await Promise.all([getJson<BookDetail>(path), getJson<ProblemListItem[]>(`${path}/problems`)]);
+  return { book, problems };
+}
 
 function BookView() {
-  const slug = useSearchParams().get("slug");
-  const [data, setData] = useState<{ slug: string | null; value: Loaded } | null>(null);
-  const [chapter, setChapter] = useState<number | "all">("all");
-  const states = useProblemStates();
-
-  useEffect(() => {
-    let live = true;
-    (async (): Promise<Loaded> => {
-      if (!slug) return "not-found";
-      const path = `/books/${encodeURIComponent(slug)}`;
-      const [book, problems] = await Promise.all([
-        getJson<BookDetail>(path),
-        getJson<ProblemListItem[]>(`${path}/problems`),
-      ]);
-      return { book, problems };
-    })()
-      // 404 is a missing book; anything else (server error, no connection) is a failed load.
-      .catch((e): Loaded => (e instanceof ApiError && e.status === 404 ? "not-found" : "error"))
-      .then((value) => {
-        if (!live) return;
-        setData({ slug, value });
-        setChapter("all");
-      });
-    return () => {
-      live = false;
-    };
-  }, [slug]);
-
-  const loaded = data && data.slug === slug ? data.value : null;
+  const { slug, loaded } = useSlugLoad(loadBook);
+  // The chosen chapter, kept with the book it was chosen in, so opening another book starts at "All".
+  const [pick, setPick] = useState<{ slug: string | null; chapter: number | "all" }>({ slug: null, chapter: "all" });
+  const chapter = pick.slug === slug ? pick.chapter : "all";
+  const setChapter = (c: number | "all") => setPick({ slug, chapter: c });
+  const ok = loaded && loaded !== "not-found" && loaded !== "error" ? loaded : null;
+  const states = useProblemStates(useMemo(() => (ok ? ok.problems.map((p) => p.id) : null), [ok]));
   useTitle(!loaded || loaded === "error" ? null : loaded === "not-found" ? "Book not found" : loaded.book.title);
 
   // Chapters that have problems, each with its problems, in the book's order.
   const groups = useMemo(() => {
-    if (!loaded || loaded === "not-found" || loaded === "error") return [];
-    const { book, problems } = loaded;
+    if (!ok) return [];
+    const { book, problems } = ok;
     const byChapter = book.chapters
       .map((ch) => ({ chapter: ch, problems: problems.filter((p) => p.book_chapter_id === ch.id) }))
       .filter((g) => g.problems.length > 0);
     const known = new Set(book.chapters.map((c) => c.id));
     const loose = problems.filter((p) => p.book_chapter_id == null || !known.has(p.book_chapter_id));
     return loose.length ? [...byChapter, { chapter: null, problems: loose }] : byChapter;
-  }, [loaded]);
+  }, [ok]);
 
   if (!loaded) return <Loading />;
-  if (loaded === "error") {
-    return (
-      <div className="flex flex-col gap-6">
-        <BackLink href="/books/">Back to books</BackLink>
-        <LoadError>Failed to load this book. Reload the page to try again.</LoadError>
-      </div>
-    );
-  }
-  if (loaded === "not-found") {
-    return (
-      <div className="flex flex-col gap-6">
-        <BackLink href="/books/">Back to books</BackLink>
-        <h1 className="m-0 text-[clamp(32px,3.4vw,48px)] font-extrabold tracking-[-0.03em]">Book not found</h1>
-      </div>
-    );
+  if (loaded === "error" || loaded === "not-found") {
+    return <DetailFallback loaded={loaded} noun="book" back={{ href: "/books/", label: "Back to books" }} />;
   }
 
   const { book } = loaded;

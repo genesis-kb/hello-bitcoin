@@ -1,7 +1,6 @@
 import type { NextConfig } from "next";
 
-// FastAPI serves the API on port 8001. Serving this app's built files from FastAPI too is the
-// switch-over step (#23); until then the live site is still ../frontend.
+// FastAPI serves the API on port 8001, and serves this app's build (out/) at / (backend/frontend.py).
 const API_ORIGIN = process.env.API_ORIGIN ?? "http://localhost:8001";
 const isDev = process.env.NODE_ENV === "development";
 

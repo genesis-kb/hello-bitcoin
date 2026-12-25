@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CurveArt } from "@/components/Covers";
 import { Logo } from "@/components/Icons";
-import { apiGet, apiPost, Auth, errorDetail, safeNext, SessionExpired, type TokenResponse, type User } from "@/lib/api";
+import { apiFetch, Auth, errorDetail, LOAD_TIMEOUT_MS, postWithoutSession, safeNext, SessionExpired, type TokenResponse, type User, withDeadline } from "@/lib/api";
 
 type Mode = "login" | "register";
 
@@ -59,17 +59,21 @@ export default function LoginPage() {
     setError("");
     setBusy(true);
     try {
-      const res = await apiPost(path, body);
+      const res = await postWithoutSession(path, body);
       if (!res.ok) {
         setError(await errorDetail(res));
         return;
       }
       const data = (await res.json()) as TokenResponse;
+      Auth.forgetUser(); // any saved profile belongs to whoever was signed in before
       Auth.set(data.access_token, data.refresh_token);
       // Signed in already; if this fails, the next page loads the user instead.
       try {
-        const meRes = await apiGet("/auth/me");
-        if (meRes.ok) Auth.setUser((await meRes.json()) as User);
+        const me = await withDeadline(LOAD_TIMEOUT_MS, async (signal) => {
+          const res = await apiFetch("/auth/me", { signal });
+          return res.ok ? ((await res.json()) as User) : null;
+        });
+        if (me) Auth.setUser(me);
       } catch (err) {
         // The session already ended and apiFetch is on its way to the login page: don't override it.
         if (err instanceof SessionExpired) return;

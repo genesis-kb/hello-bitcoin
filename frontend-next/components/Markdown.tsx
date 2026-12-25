@@ -3,7 +3,20 @@
 // It builds React elements, never raw HTML, so description text can't inject markup.
 import type { ReactNode } from "react";
 
-const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\s][^*\n]*\*)/g;
+// Bold and italic text may contain `code`, and a "*" inside that code doesn't end the emphasis.
+// Each character inside emphasis can be read only one way: a backtick with a partner later on the
+// line starts `code`, one without is a plain character, and anything else is plain. With overlapping
+// choices, text whose closing ** is missing would make the matcher try every split (very slow).
+// Inside emphasis an empty pair (``) counts as a pair too, or no reading would fit it and the emphasis
+// would be lost; on its own (CODE) it stays plain text, as it isn't a code span.
+const CODE = "`[^`\\n]+`";
+const PAIR = "`[^`\\n]*`";
+const LONE_TICK = "`(?![^`\\n]*`)";
+const INSIDE = `(?:${PAIR}|${LONE_TICK}|[^*\\n\`])`;
+const INLINE = new RegExp(
+  `(${CODE}|\\*\\*${INSIDE}+\\*\\*|\\*(?:${PAIR}|${LONE_TICK}|[^*\\s\`])${INSIDE}*\\*)`,
+  "g",
+);
 
 function inline(text: string): ReactNode[] {
   // split() with one capture group puts the matches at the odd indexes; the even ones are plain text,
@@ -28,15 +41,25 @@ const HEADING = /^(#{1,4}) (.*)$/;
 const TABLE_ROW = /^\|/;
 
 // Splits a table row into cells. A "|" inside `code` (a backtick with a partner later in the row) or
-// written as \| is part of the cell. Rows written with spaces ("| a | b |") split only on " | ", as on
+// written as \| is part of the cell (an odd run of backslashes escapes it; \\ is a backslash). Rows written with spaces ("| a | b |") split only on " | ", as on
 // the old page; rows without any " | " ("|a|b|", "| a|b|") split on every single "|". A doubled "||"
 // is never a split, so "a || b" stays one cell either way.
+// In a cell, \| is a "|" (inside code too), and outside code \\ is one backslash.
+function unescapeCell(cell: string) {
+  return cell
+    .split(/(`[^`\n]+`)/)
+    .map((part, i) =>
+      i % 2 ? part.replace(/(?<!\\)((?:\\\\)*)\\\|/g, "$1|") : part.replace(/\\([\\|])/g, "$1"),
+    )
+    .join("");
+}
+
 function tableCells(line: string) {
-  const row = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+  const row = line.trim().replace(/^\|/, "").replace(/(?<!\\)((?:\\\\)*)\|$/, "$1");
   const pipes: number[] = [];
   let inCode = false;
   for (let i = 0; i < row.length; i++) {
-    if (row[i] === "\\" && row[i + 1] === "|") i++;
+    if (row[i] === "\\" && (row[i + 1] === "|" || row[i + 1] === "\\")) i++;
     else if (row[i] === "`" && (inCode || row.indexOf("`", i + 1) !== -1)) inCode = !inCode;
     else if (row[i] === "|" && !inCode) pipes.push(i);
   }
@@ -48,7 +71,7 @@ function tableCells(line: string) {
   const cells: string[] = [];
   let start = 0;
   for (const end of [...cuts, row.length]) {
-    cells.push(row.slice(start, end).replace(/\\\|/g, "|").trim());
+    cells.push(unescapeCell(row.slice(start, end)).trim());
     start = end + 1;
   }
   return cells;
@@ -126,13 +149,27 @@ export function Markdown({ source }: { source: string }) {
 
     if (TABLE_ROW.test(line)) {
       const rows: string[][] = [];
+      let header: string[] | null = null;
       while (i < lines.length && TABLE_ROW.test(lines[i])) {
         const cells = tableCells(lines[i++]);
-        if (!cells.every((c) => /^:?-+:?$/.test(c))) rows.push(cells); // skip |---| separator rows
+        if (!cells.every((c) => /^:?-+:?$/.test(c))) rows.push(cells);
+        // A |---| separator right under the first row makes that row the column headings.
+        else if (rows.length === 1 && !header) header = rows.pop()!;
       }
       out.push(
         <div key={key} className="mb-4 overflow-x-auto">
           <table className="border-collapse text-[15px]">
+            {header && (
+              <thead>
+                <tr className="border-b-2 border-line">
+                  {header.map((c, m) => (
+                    <th key={m} scope="col" className="px-3 py-1.5 text-left align-top font-bold">
+                      {inline(c)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+            )}
             <tbody>
               {rows.map((r, n) => (
                 <tr key={n} className="border-b border-line">

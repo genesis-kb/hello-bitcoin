@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { AppShell, useCurrentUser } from "@/components/AppShell";
 import { BackLink, EmptyMessage, Loading, LoadError, TD, TH } from "@/components/ui";
 import { apiDate } from "@/components/Verdict";
-import { apiPut, errorDetail, getJson, type User } from "@/lib/api";
+import { apiSend, errorDetail, getJson, TimedOut, type User } from "@/lib/api";
 
 const fmtJoined = (iso: string) =>
   apiDate(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -62,7 +62,7 @@ function UserManagement() {
     markBusy(u.id, true);
     setNotice(u.id, null);
     try {
-      const res = await apiPut(`/admin/users/${u.id}/role`, { role });
+      const res = await apiSend("PUT", `/admin/users/${u.id}/role`, { role });
       if (res.ok) {
         const updated = (await res.json()) as User;
         setUsers((list) => (Array.isArray(list) ? list.map((x) => (x.id === updated.id ? updated : x)) : list));
@@ -70,8 +70,14 @@ function UserManagement() {
       } else {
         setNotice(u.id, { ok: false, text: await errorDetail(res, "Update failed.") });
       }
-    } catch {
-      setNotice(u.id, { ok: false, text: `Couldn't update ${u.username}'s role: no connection to the server.` });
+    } catch (e) {
+      setNotice(u.id, {
+        ok: false,
+        text:
+          e instanceof TimedOut
+            ? `The server took too long to answer, so ${u.username}'s role may or may not have changed. Reload the page to check.`
+            : `Couldn't update ${u.username}'s role: no connection to the server.`,
+      });
     } finally {
       markBusy(u.id, false);
     }

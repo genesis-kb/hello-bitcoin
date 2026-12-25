@@ -41,3 +41,34 @@ export type SubmissionOut = {
   memory_peak_kb: number;
   created_at: string;
 };
+
+export type TestCaseOut = {
+  id: number;
+  input: string;
+  expected_output: string;
+  is_sample: boolean;
+  points: number;
+  order_index: number;
+};
+
+/** One piece of code per language, e.g. { python3: "...", rust: "..." }. */
+export type CodeMap = Record<string, string>;
+
+export type AdminProblemDetail = {
+  id: string;
+  title: string;
+  source_type: string;
+  conference_id: number | null;
+  book_chapter_id: number | null;
+  order_index: number;
+  description: string;
+  starter_code: CodeMap;
+  wrapper_code: CodeMap;
+  checker_code: string;
+  time_limit: number;
+  memory_limit: number;
+  is_published: boolean;
+  test_cases: TestCaseOut[];
+  created_at: string;
+  updated_at: string;
+};

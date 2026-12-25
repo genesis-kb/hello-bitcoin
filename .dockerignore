@@ -1,0 +1,20 @@
+# The images are built from the repository root (see docker-compose.yml). Keep the
+# build context small and free of local data and secrets.
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/node_modules
+frontend-next/.next
+frontend-next/out
+# The old HTML frontend isn't served any more (see #24).
+frontend
+backend/data
+backend/*.db
+backend/*.db-*
+*.log
+.env
+.env.*
+!.env.example

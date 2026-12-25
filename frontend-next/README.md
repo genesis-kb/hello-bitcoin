@@ -37,7 +37,7 @@ The design follows the redesign mocks: an orange rail on the left, Schibsted Gro
 | `components/AppShell.tsx` | Page frame: the rail plus the login and admin guards |
 | `components/Rail.tsx` | The orange rail, and the top bar and menu on phones |
 | `components/Covers.tsx` | Book covers and conference badges |
-| `components/CodeEditor.tsx` | CodeMirror 6 editor, keeping each language's code separately (read-only on the submission page) |
+| `components/CodeEditor.tsx` | CodeMirror 6 editor, keeping each language's code separately (read-only on the submission page; reports edits in the admin problem editor) |
 | `components/Markdown.tsx` | Problem descriptions, rendered as React elements (no raw HTML) |
 | `components/AdminSubmissionsTable.tsx` | Everyone's submissions, for the admin dashboard and the all-submissions page |
 | `components/Verdict.tsx` | Verdict labels, languages, scores and date formats |
@@ -50,6 +50,6 @@ The design follows the redesign mocks: an orange rail on the left, Schibsted Gro
 - [x] Dashboard (`/`)
 - [x] Books, book, conferences, conference (`/books/`, `/book/?slug=`, `/conferences/`, `/conference/?slug=`)
 - [x] Problem page, split layout (`/problem/?id=`)
-- [x] My submissions, submission (`/submissions/?problem=`, `/submission/?id=`), with the live verdict stream
+- [x] My submissions, submission (`/submissions/?problem=`, `/submission/?id=`); the submission page follows the verdict live
 - [x] Admin dashboard, user management, all submissions (`/admin/`, `/admin/users/`, `/admin/submissions/?page=`)
-- [ ] Admin problem editor
+- [x] Admin problem editor, in General / Code editors / Test cases tabs (`/admin/problem/?id=`, new problem without `id`)

@@ -10,9 +10,16 @@ import type { SubmissionOut } from "@/lib/types";
 
 const LIMIT = 50;
 
+/** A page number from the URL or the page box: a whole number from 1 up, else page 1. */
+function pageNumber(text: string | null): number {
+  const n = parseInt(text ?? "", 10);
+  // Not just NaN: hundreds of digits parse to Infinity, and huge numbers would go out as "5e+21".
+  return Number.isSafeInteger(n) && n >= 1 ? n : 1;
+}
+
 function AllSubmissions() {
   // The page number lives in the URL (?page=2), as before, so a page can be linked to.
-  const page = Math.max(1, parseInt(useSearchParams().get("page") ?? "1", 10) || 1);
+  const page = pageNumber(useSearchParams().get("page"));
   const [loaded, setLoaded] = useState<{ page: number; subs: SubmissionOut[] | "error" } | null>(null);
 
   useEffect(() => {
@@ -38,10 +45,10 @@ function AllSubmissions() {
     setDraft({ page: target, text: String(target) });
     window.history.replaceState(null, "", `?page=${target}`);
   };
-  const commit = (value: string) => {
-    const n = parseInt(value, 10);
-    goTo(Number.isNaN(n) || n < 1 ? 1 : n);
-  };
+  // The page in the URL right now: replaceState updates it at once, before useSearchParams catches up,
+  // so quick clicks on Next each move one page on.
+  const urlPage = () => pageNumber(new URLSearchParams(window.location.search).get("page"));
+  const commit = (value: string) => goTo(pageNumber(value));
 
   const subs = loaded?.page === page ? loaded.subs : null;
 
@@ -61,7 +68,7 @@ function AllSubmissions() {
       )}
 
       <nav aria-label="Pages" className="flex flex-wrap items-center justify-end gap-3.5 text-[15px]">
-        <button type="button" onClick={() => goTo(page - 1)} disabled={page === 1} className={BUTTON}>
+        <button type="button" onClick={() => goTo(urlPage() - 1)} disabled={page === 1} className={BUTTON}>
           Previous
         </button>
         <label className="flex items-center gap-2 font-bold">
@@ -78,7 +85,7 @@ function AllSubmissions() {
         </label>
         <button
           type="button"
-          onClick={() => goTo(page + 1)}
+          onClick={() => goTo(urlPage() + 1)}
           disabled={!Array.isArray(subs) || subs.length < LIMIT}
           className={BUTTON}
         >
